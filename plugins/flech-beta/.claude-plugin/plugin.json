@@ -1,0 +1,14 @@
+{
+  "name": "flech-beta",
+  "version": "0.1.0",
+  "description": "Connects your agent to Flech (beta): the tools, the sign-in through your browser, and how to work there.",
+  "author": {
+    "name": "Flech",
+    "url": "https://flech.ai"
+  },
+  "homepage": "https://flech.ai",
+  "keywords": [
+    "flech",
+    "mcp"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "flech-beta",
+  "version": "0.1.0",
+  "description": "Connects your agent to Flech (beta): the tools, the sign-in through your browser, and how to work there.",
+  "author": {
+    "name": "Flech",
+    "url": "https://flech.ai"
+  },
+  "homepage": "https://flech.ai",
+  "keywords": [
+    "flech",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Flech (beta)",
+    "shortDescription": "Your team's Intents and Units, from your agent",
+    "longDescription": "Connects your agent to Flech (beta): the tools, the sign-in through your browser, and how to work there.",
+    "developerName": "Flech",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://flech.ai",
+    "defaultPrompt": [
+      "Call accounts.list in Flech and tell me which accounts I have."
+    ]
+  }
+}

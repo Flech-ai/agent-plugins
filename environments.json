@@ -1,0 +1,23 @@
+{
+  "marketplace": "flech",
+  "repository": "Flech-ai/agent-plugins",
+  "publisher": { "name": "Flech", "url": "https://flech.ai" },
+  "environments": [
+    {
+      "plugin": "flech-beta",
+      "server": "flech-beta",
+      "label": "Flech (beta)",
+      "version": "0.1.0",
+      "url": "https://api.dev.flech.ai/mcp",
+      "clientId": "403743761089220115"
+    },
+    {
+      "plugin": "flech",
+      "server": "flech",
+      "label": "Flech",
+      "version": "0.1.0",
+      "url": "https://api.app.flech.ai/mcp",
+      "clientId": null
+    }
+  ]
+}

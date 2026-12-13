@@ -1,0 +1,20 @@
+{
+  "name": "flech",
+  "interface": {
+    "displayName": "Flech"
+  },
+  "plugins": [
+    {
+      "name": "flech-beta",
+      "source": {
+        "source": "local",
+        "path": "./plugins/flech-beta"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

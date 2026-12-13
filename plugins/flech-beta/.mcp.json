@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "flech-beta": {
+      "type": "http",
+      "url": "https://api.dev.flech.ai/mcp",
+      "oauth": {
+        "clientId": "403743761089220115"
+      }
+    }
+  }
+}

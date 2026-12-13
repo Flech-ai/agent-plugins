@@ -1,0 +1,15 @@
+{
+  "name": "flech",
+  "owner": {
+    "name": "Flech",
+    "url": "https://flech.ai"
+  },
+  "description": "Connect your agent to Flech in one install.",
+  "plugins": [
+    {
+      "name": "flech-beta",
+      "source": "./plugins/flech-beta",
+      "category": "productivity"
+    }
+  ]
+}
