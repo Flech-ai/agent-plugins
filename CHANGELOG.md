@@ -2,6 +2,10 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.3.1
+
+- Your agent never answers a question Flech asked, makes a choice you were asked, or confirms anything for you. When it asks you to choose what the product does or how the work is cut, it keeps the question on the Intent, relays your answer as a proposal you take in Flech, and writes the decision it settles in the Unit for you to confirm. Questions about code only are left out.
+
 ## flech-beta 0.3.0
 
 - A new `start` skill answers "where does this checkout stand in Flech?": it says what is in work here and offers the next step. Nothing to paste into CLAUDE.md or AGENTS.md any more; it never writes either file unless you say yes.

@@ -18,6 +18,20 @@ It answers where this checkout stands in Flech, as the person can see it. Tell t
 
 A change no user would notice (a refactor, a typo, a test, a build fix) needs nothing from Flech: carry on and do not mention it.
 
+## Choices belong to the person
+
+Never answer a question, make a choice the person was asked, or confirm anything for them, even when you think you know. Ask them, and wait for their words.
+
+When you ask the person to choose what the product does or how the work is cut (the scope, which Units, a provider, the order), keep it in Flech (beta) so the history is there later:
+
+- Put the question on the Intent with `intent.question.ask`, with the options written in the question.
+- Relay their answer with `intent.question.answer`. It does not record the answer: it proposes it, in their words, and they take it or change it in Flech (beta) with one action. If the call is refused (an Intent still being shaped, or one only its managers answer), tell them to answer it in Flech (beta).
+- When their answer settles a choice for a Unit, write it in that Unit as a Decision block: the decision, why, its type, and the options turned down. They confirm it in Flech (beta).
+
+For example, you ask whether the booking app should send reminders by text now or leave the channel open. You put the question on the Intent with three options, relay the one they pick as a proposal, and write a Decision in the reminders Unit with the other two as turned down.
+
+A question about code only (a refactor, a test) is not recorded.
+
 ## The guide comes from the server
 
 When you connect, the server sends its own working guide as its instructions. That guide is the current one: follow it, and where it differs from this page, it wins. It names the tool for each step and the order to call them in.
