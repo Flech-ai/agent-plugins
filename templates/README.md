@@ -4,12 +4,15 @@ One install connects your agent to Flech. You type no address and no client id: 
 
 {{plugins}}
 
+Nothing needs pasting into `CLAUDE.md` or `AGENTS.md`: the plugin brings a short session-start note and a `start` skill (Claude Code `/{{first}}:start`, Codex `$start`). Codex asks once to allow Flech's start hook: type `/hooks` and trust it.
+
 ## For maintainers
 
 Everything here is written by `scripts/build.py` from three sources:
 
 - `environments.json`: one entry per Flech environment (plugin name, server name, address, public client id), plus the marketplace's name and the repository people install from.
 - `templates/plugin/skills/working-in-flech/SKILL.md`: the one copy of the working essentials. The full guide is sent by Flech when an agent connects, so this page stays short.
+- `templates/plugin/skills/start/SKILL.md`: the `start` skill. `templates/plugin/hooks/hooks.json` and `templates/plugin/scripts/session-start.sh`: the session-start hook both agents run (POSIX sh, local only, always exits 0).
 - `templates/`: the READMEs.
 
 After any change, run:
@@ -45,6 +48,6 @@ So `main` is the release channel, and every commit on it is a release.
 4. Merge the branch to `main`, then tag the merge `<plugin>--v<version>` (for example `flech-beta--v0.2.0`) and push the tag.
 5. Tell Flech the newest version: set the deployment's `mcp_plugin` (name and version) in its apps root, and deploy. From then on a person on an older plugin is told how to update.
 
-Once the plugin carries hooks, never push a change that is only a README or a comment to `main`: Codex asks people to review a plugin's hooks again whenever any file in the plugin's folder changes.
+The plugin carries hooks, so never push a change that is only a README or a comment to `main`: Codex asks people to review a plugin's hooks again whenever any file in the plugin's folder changes.
 
 `python3 scripts/build.py --self-test` tries the checks themselves on invented repositories in a temporary folder.

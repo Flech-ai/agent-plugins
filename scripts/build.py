@@ -13,11 +13,13 @@ Standard library only; the checks against the last release need git.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -331,6 +333,89 @@ def run(root: Path, check: bool) -> tuple[list[str], list[str]]:
     return faults, said
 
 
+def hook_self_test(root: Path, plugin: str) -> None:
+    """The session-start hook, run for real on invented folders: python3 scripts/build.py --self-test. Needs git and sh."""
+    base = root / "plugins" / plugin
+    for path in sorted(base.rglob("*.json")) + [root / f for f in MARKETPLACES]:
+        json.loads(path.read_text(encoding="utf-8"))  # every JSON file parses
+    hooks = json.loads((base / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]
+    if hooks["type"] != "command" or "${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh" not in hooks["command"]:
+        sys.exit("build.py --self-test: hooks.json does not run scripts/session-start.sh from the plugin root")
+    script = base / "scripts/session-start.sh"
+    print("ok: every JSON file parses and hooks.json names the script")
+
+    def run_hook(what: str, folder: Path, path: str | None = None) -> str:
+        env = {"PATH": path if path is not None else os.environ.get("PATH", ""), "HOME": str(folder), "GIT_CONFIG_NOSYSTEM": "1"}
+        started = time.monotonic()
+        done = subprocess.run(["/bin/sh", str(script)], cwd=folder, env=env, capture_output=True, input=b"{}", timeout=10)
+        seconds = time.monotonic() - started
+        if done.returncode != 0 or done.stderr:
+            sys.exit(f"build.py --self-test: hook, {what}: exit {done.returncode}, stderr {done.stderr!r}")
+        if seconds > 1.0:
+            sys.exit(f"build.py --self-test: hook, {what}: took {seconds:.2f} s")
+        return done.stdout.decode("utf-8")
+
+    with tempfile.TemporaryDirectory() as parent:
+        top = Path(parent).resolve()
+
+        def repo(name: str, *remotes: tuple[str, str]) -> Path:
+            folder = top / name
+            folder.mkdir()
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True, capture_output=True)
+            for remote, url in remotes:
+                subprocess.run(["git", "-C", str(folder), "remote", "add", remote, url], check=True, capture_output=True)
+            return folder
+
+        plain = top / "not-a-checkout"
+        plain.mkdir()
+        said = run_hook("not a checkout", plain)
+        if said != "":
+            sys.exit(f"build.py --self-test: hook printed in a folder that is not a checkout: {said!r}")
+        print("ok: hook, not a checkout: prints nothing, exit 0")
+
+        said = run_hook("no remote", repo("no-remote"))
+        if "git checkout." not in said or "remotes:" in said or "work.here" not in said or len(said) > 600:
+            sys.exit(f"build.py --self-test: hook, no remote: {said!r}")
+        print(f"ok: hook, a checkout with no remote ({len(said)} characters)")
+
+        secret = "ghp_SECRETTOKEN123"
+        said = run_hook("https remote with a token", repo("https", ("origin", f"https://x-access-token:{secret}@github.com/Flech-ai/flech.git")))
+        if secret in said or "x-access-token" in said or "@" in said or "github.com/Flech-ai/flech.git" not in said:
+            sys.exit(f"build.py --self-test: hook, https remote with a token: {said!r}")
+        print("ok: hook, https remote holding user:token@: the token never appears, the address does")
+
+        said = run_hook("https remote with a token only", repo("tokenonly", ("origin", f"https://{secret}@github.com/Flech-ai/flech.git")))
+        if secret in said or "@" in said:
+            sys.exit(f"build.py --self-test: hook, token as user name: {said!r}")
+        said = run_hook("scp-style remote with a password", repo("scp-password", ("origin", f"git:{secret}@github.com:Flech-ai/flech.git")))
+        if secret in said or "@" in said or "remotes:" in said:
+            sys.exit(f"build.py --self-test: hook, a remote that cannot be cleaned was printed: {said!r}")
+        print("ok: hook, a token as user name is removed, and a remote that cannot be cleaned is not printed")
+
+        said = run_hook("ssh remote", repo("ssh", ("origin", "git@github.com:Flech-ai/flech.git"), ("upstream", "ssh://git@github.com/Flech-ai/other.git")))
+        if "git@" in said or "github.com:Flech-ai/flech.git" not in said or "ssh://github.com/Flech-ai/other.git" not in said:
+            sys.exit(f"build.py --self-test: hook, ssh remote: {said!r}")
+        print("ok: hook, ssh remotes: the user is taken off")
+
+        said = run_hook("local path remote", repo("local", ("origin", "/Users/someone/private/repo")))
+        if "someone" in said:
+            sys.exit(f"build.py --self-test: hook printed a local path: {said!r}")
+        print("ok: hook, a local path as a remote is not printed")
+
+        empty = top / "empty-path"
+        empty.mkdir()
+        said = run_hook("git missing from the PATH", repo("no-git", ("origin", "git@github.com:Flech-ai/flech.git")), path=str(empty))
+        if said != "":
+            sys.exit(f"build.py --self-test: hook printed with git missing: {said!r}")
+        print("ok: hook, git missing from the PATH: prints nothing, exit 0")
+
+        deep = repo("deep")
+        (deep / "a").mkdir()
+        if "git checkout" not in run_hook("a folder inside a checkout", deep / "a"):
+            sys.exit("build.py --self-test: hook says nothing inside a checkout's subfolder")
+        print("ok: hook, a subfolder of a checkout")
+
+
 def self_test() -> None:
     """Every check, tried on an invented repository: python3 scripts/build.py --self-test. Needs git."""
 
@@ -379,6 +464,7 @@ def self_test() -> None:
         for path in MARKETPLACES:
             if "version" in (root / path).read_text(encoding="utf-8"):
                 sys.exit(f"build.py --self-test: {path} carries a version")
+        hook_self_test(root, "flech-test")
         faults, said = run(root, check=True)
         expect("outside a repository the release is not compared, and that is said", faults)
         if not any("not a git repository" in line for line in said):

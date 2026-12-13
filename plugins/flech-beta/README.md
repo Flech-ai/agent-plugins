@@ -28,6 +28,17 @@ codex mcp login flech-beta
 
 Your browser opens. When it says you can close the tab, start a new Codex session.
 
+## Start
+
+Nothing needs pasting into `CLAUDE.md` or `AGENTS.md`. When a session starts in a git checkout, the plugin tells your agent that you use Flech and to ask it before changing what the product does for its users. To see where a checkout stands, call the `start` skill:
+
+- Claude Code: type `/flech-beta:start`.
+- Codex: type `$start`, or ask "start with Flech".
+
+It tells you what is in work here and offers the next step. It writes `AGENTS.md` or `CLAUDE.md` only when you say yes.
+
+Codex asks once to allow Flech's start hook: type `/hooks` and trust it. Until you do, Codex skips the hook (the skill still works). It asks again after a plugin update that changes the hook.
+
 ## Check it
 
 Ask your agent to call `accounts.list`. It should answer with your Flech accounts.
@@ -82,3 +93,5 @@ codex plugin remove flech-beta@flech
 
 - `.mcp.json`: the server's address, the public sign-in client, and the plugin's name and version, which your agent sends with each request so Flech can tell you when a newer plugin is out. There is no secret in this plugin.
 - `skills/working-in-flech`: a short page that tells your agent how to work in Flech. The full guide comes from Flech itself each time your agent connects.
+- `skills/start`: the skill you call to see where this checkout stands in Flech.
+- `hooks/hooks.json` and `scripts/session-start.sh`: a session-start hook that looks only at your working folder (whether it is a git checkout, and its remotes with any user name or token taken off), prints a few lines for your agent, and sends nothing anywhere. It never fails your session.
