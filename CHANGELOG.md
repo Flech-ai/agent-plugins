@@ -2,6 +2,10 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.3.2
+
+- In Claude Code, asking Flech where something belongs no longer fails after a minute. Flech takes up to about three minutes to look through what your team has, and Claude Code now waits for it (up to ten minutes) instead of giving up at 60 seconds. Codex already waited.
+
 ## flech-beta 0.3.1
 
 - Your agent never answers a question Flech asked, makes a choice you were asked, or confirms anything for you. When it asks you to choose what the product does or how the work is cut, it keeps the question on the Intent, relays your answer as a proposal you take in Flech, and writes the decision it settles in the Unit for you to confirm. Questions about code only are left out.

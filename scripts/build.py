@@ -67,6 +67,10 @@ def fill(text: str, values: dict[str, str]) -> str:
     return text
 
 
+# How long Claude Code waits for one call to the server, in milliseconds: a ceiling, never a pace.
+TOOL_CALL_TIMEOUT_MS = 600_000
+
+
 def as_json(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
 
@@ -97,6 +101,10 @@ def plugin_files(env: dict, shared: dict, templates: Path) -> dict[str, str]:
                         "oauth": {"clientId": env["clientId"]},
                         "headers": sent,
                         "http_headers": sent,
+                        # Claude Code waits 60 s for a remote server to start answering unless the server's entry says otherwise
+                        # (code.claude.com/docs/en/mcp, "Time limits on MCP tool calls"); Flech's ask.fit runs its model for 40 to
+                        # 180 s (dev, 13 Dec 2026), so without this most fits failed. Codex leaves the key alone, as it does `headers`.
+                        "timeout": TOOL_CALL_TIMEOUT_MS,
                     }
                 }
             }
@@ -461,6 +469,8 @@ def self_test() -> None:
         entry = json.loads((root / "plugins/flech-test/.mcp.json").read_text(encoding="utf-8"))["mcpServers"]["flech-test"]
         if entry["headers"] != {PLUGIN_HEADER: "flech-test/0.1.0"} or entry["http_headers"] != entry["headers"]:
             sys.exit("build.py --self-test: the header is not in .mcp.json under both names")
+        if entry.get("timeout") != TOOL_CALL_TIMEOUT_MS:
+            sys.exit("build.py --self-test: .mcp.json does not give Claude Code the tool call time limit")
         for path in MARKETPLACES:
             if "version" in (root / path).read_text(encoding="utf-8"):
                 sys.exit(f"build.py --self-test: {path} carries a version")
