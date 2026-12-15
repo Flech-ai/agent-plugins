@@ -342,7 +342,7 @@ def run(root: Path, check: bool) -> tuple[list[str], list[str]]:
 
 
 def hook_self_test(root: Path, plugin: str) -> None:
-    """The session-start hook, run for real on invented folders: python3 scripts/build.py --self-test. Needs git and sh."""
+    """The hooks, run for real on invented folders: python3 scripts/build.py --self-test. Needs git, awk and sh."""
     base = root / "plugins" / plugin
     for path in sorted(base.rglob("*.json")) + [root / f for f in MARKETPLACES]:
         json.loads(path.read_text(encoding="utf-8"))  # every JSON file parses
@@ -422,6 +422,15 @@ def hook_self_test(root: Path, plugin: str) -> None:
         if "git checkout" not in run_hook("a folder inside a checkout", deep / "a"):
             sys.exit("build.py --self-test: hook says nothing inside a checkout's subfolder")
         print("ok: hook, a subfolder of a checkout")
+
+    # Every other hook, on both clients' recorded input (tests/hooks/fixtures): scripts/test_hooks.py.
+    sys.dont_write_bytecode = True  # no __pycache__ left in scripts/
+    import test_hooks
+
+    try:
+        test_hooks.run(base)
+    except test_hooks.Faults as fault:
+        sys.exit(f"build.py --self-test: hooks: {fault}")
 
 
 def self_test() -> None:

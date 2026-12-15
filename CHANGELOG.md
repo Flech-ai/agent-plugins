@@ -2,6 +2,13 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.4.0
+
+- Your agent and Flech stay in step while it works, through hooks that run on your machine and send nothing anywhere. The first time your agent edits a file in a checkout with no Unit in work, the edit is held once with a note saying where the change belongs; a change no user would notice goes through when tried again. After a commit or push, your agent is reminded that the task it finishes can be marked Done in Flech. When files changed (by an edit or a commit) and nothing was reported to Flech since, the end of the turn is held once so your agent reports the work, or says that Flech could not be reached; after a report it is held again only when more files change. Helper agents are told the same.
+- The edit note comes once in a session, the end-of-turn note once for each batch of changes, and none speaks in a repository Flech does not know. A note the plugin cannot record (a read-only or full disk) is not given, so none comes every turn. A report counts only when Flech took it. Session files older than 30 days are removed when a session starts.
+- The plugin keeps one small file per session in its own data folder, readable by you only: ids and yes-or-no flags only, never your code, a specification's words or a token. It reads Flech's answers at fixed places, so what your team wrote in a title or a specification never changes it.
+- Codex asks you to allow the new hooks: type `/hooks` and trust them. Until you do, Codex skips them and everything else works as before.
+
 ## flech-beta 0.3.2
 
 - In Claude Code, asking Flech where something belongs no longer fails after a minute. Flech takes up to about three minutes to look through what your team has, and Claude Code now waits for it (up to ten minutes) instead of giving up at 60 seconds. Codex already waited.

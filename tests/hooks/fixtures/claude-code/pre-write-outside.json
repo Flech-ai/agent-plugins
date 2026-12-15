@@ -1,0 +1,1 @@
+{"session_id":"@SESSION@","transcript_path":"@TRANSCRIPT@","cwd":"@REPO@","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"@OUTSIDE@/notes.md","content":"a note\nwith \"quotes\" and a \\ backslash\n"},"tool_use_id":"toolu_01WRITE"}

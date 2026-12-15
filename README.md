@@ -21,15 +21,17 @@ codex mcp login flech-beta
 
 To check it, ask your agent to call `accounts.list`. Signing out, removing it and the rest are in [plugins/flech-beta/README.md](plugins/flech-beta/README.md).
 
-Nothing needs pasting into `CLAUDE.md` or `AGENTS.md`: the plugin brings a short session-start note and a `start` skill (Claude Code `/flech-beta:start`, Codex `$start`). Codex asks once to allow Flech's start hook: type `/hooks` and trust it.
+Nothing needs pasting into `CLAUDE.md` or `AGENTS.md`: the plugin brings a short session-start note, a `start` skill (Claude Code `/flech-beta:start`, Codex `$start`) and hooks that keep your agent and Flech in step while it works. Codex asks you to allow the hooks: type `/hooks` and trust them.
 
 ## For maintainers
 
-Everything here is written by `scripts/build.py` from three sources:
+Everything here is written by `scripts/build.py` from these sources:
 
 - `environments.json`: one entry per Flech environment (plugin name, server name, address, public client id), plus the marketplace's name and the repository people install from.
 - `templates/plugin/skills/working-in-flech/SKILL.md`: the one copy of the working essentials. The full guide is sent by Flech when an agent connects, so this page stays short.
-- `templates/plugin/skills/start/SKILL.md`: the `start` skill. `templates/plugin/hooks/hooks.json` and `templates/plugin/scripts/session-start.sh`: the session-start hook both agents run (POSIX sh, local only, always exits 0).
+- `templates/plugin/skills/start/SKILL.md`: the `start` skill.
+- `templates/plugin/hooks/hooks.json` and `templates/plugin/scripts/`: the hooks both agents run (POSIX sh with awk, sed, git, and find in `session-start.sh`; local only; always exit 0). `flech-state.sh` is what they share: the session's state file (ids and flags only, made with `umask 077`, in `CLAUDE_PLUGIN_DATA` on Claude Code and `PLUGIN_DATA` on Codex, told apart by Codex setting `PLUGIN_ROOT` to the same folder as `CLAUDE_PLUGIN_ROOT`) and a small JSON reader that reads one object and gives the values at exact paths, so `record-flech-answers.sh` reads Flech's answers (`structuredContent`, or the JSON in `content[0].text`) at their real field names and never matches text the team wrote. It takes only this plugin's server's tools: Claude Code's `mcp__plugin_<plugin>_<server>__<tool>`, and Codex's `mcp__<server>__<tool>` with or without its 12-hex environment or collision suffix (from `codex-rs`, `codex-mcp/src/tools.rs` and `core/src/tools/handlers/mcp.rs`); a call Flech answers with `isError` changes nothing. The hooks are built from the clients' documented shapes: Claude Code's [hooks reference](https://code.claude.com/docs/en/hooks) and [plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference) (its environment variables), Codex's [hooks](https://learn.chatgpt.com/docs/hooks) and [plugin packaging](https://developers.openai.com/plugins/build/plugins) pages and its generated hook schemas (openai/codex, `codex-rs/hooks/schema/generated`). One `hooks.json` serves both: matchers use only names both read alike (`Edit|Write|MultiEdit|NotebookEdit|apply_patch`, `Bash`, and one regular expression for Flech's tools), and Codex ignores Claude Code's `if`.
+- `tests/hooks/fixtures/<client>/`: recorded hook input for each client, from those same shapes. `scripts/test_hooks.py` runs every hook on them.
 - `templates/`: the READMEs.
 
 After any change, run:
@@ -67,4 +69,6 @@ So `main` is the release channel, and every commit on it is a release.
 
 The plugin carries hooks, so never push a change that is only a README or a comment to `main`: Codex asks people to review a plugin's hooks again whenever any file in the plugin's folder changes.
 
-`python3 scripts/build.py --self-test` tries the checks themselves on invented repositories in a temporary folder.
+`python3 scripts/build.py --self-test` tries the checks themselves on invented repositories in a temporary folder, and runs `scripts/test_hooks.py` on the plugin it builds there: each hook picked as each client picks it, run on the recorded input with that client's variables, and checked for the first edit held once, Stop held once for each batch of changes (a report ends a batch, a commit counts as a change), old session files removed and nothing else, the nudge failing open, the end-of-turn note never holding every turn (a read-only folder, a write the disk dropped, a garbled file asked about once), team content in Flech's answers spelling ids, flags and errors changing nothing, a refused report leaving the change unreported, the tool names taken and refused, the data folder per client, the file's mode, the answer shapes each client may hand over, and wording (statements of fact, never commands). `python3 scripts/test_hooks.py` alone runs the same on `plugins/`.
+
+`scripts/check-client-facts.sh` is for a person with both agents installed: in a throwaway home it runs each agent once with a throwaway plugin and prints what the hooks only assume (the session id, the data folder, whether a held edit's reason reaches the model, whether Claude Code asks to approve a plugin's hooks). It passes keys over a pipe and exports them inside the clean shell that starts the agent (never on a command line), keeps Codex on its file credential store, removes the `auth.json` its own Codex login wrote when it ends, and refuses a `FACTS_*` folder that is, is inside or holds your own `~/.claude*`, `~/.codex*` or `~/.config/flech*` (links resolved, case ignored). `--dry-run` tries all of that on invented input and runs no agent.

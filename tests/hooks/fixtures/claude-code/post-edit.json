@@ -1,0 +1,36 @@
+{
+  "session_id": "@SESSION@",
+  "transcript_path": "@TRANSCRIPT@",
+  "cwd": "@REPO@",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "@REPO@/src/refunds.ts",
+    "old_string": "export const limit = 3;",
+    "new_string": "export const limit = 5;",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "@REPO@/src/refunds.ts",
+    "oldString": "export const limit = 3;",
+    "newString": "export const limit = 5;",
+    "originalFile": "export const limit = 3;\nconst say = \"refund\";\n",
+    "structuredPatch": [
+      {
+        "oldStart": 1,
+        "oldLines": 1,
+        "newStart": 1,
+        "newLines": 1,
+        "lines": [
+          "-export const limit = 3;",
+          "+export const limit = 5;"
+        ]
+      }
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "tool_use_id": "toolu_01EDIT",
+  "duration_ms": 12
+}

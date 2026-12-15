@@ -1,0 +1,1 @@
+{"session_id":"@SESSION@","transcript_path":"@TRANSCRIPT@","cwd":"@REPO@","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"@REPO@/src/refunds.ts","old_string":"export const limit = 3;","new_string":"export const limit = 5; // \"five\"","replace_all":false},"tool_use_id":"toolu_01EDIT"}

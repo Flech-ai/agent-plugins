@@ -1,0 +1,1 @@
+{"session_id":"@SESSION@","transcript_path":"@TRANSCRIPT@","cwd":"@REPO@","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"@OUTSIDE@/notes.md","content":"a note\n"},"tool_response":{"filePath":"@OUTSIDE@/notes.md","type":"create"},"tool_use_id":"toolu_01WRITE","duration_ms":3}

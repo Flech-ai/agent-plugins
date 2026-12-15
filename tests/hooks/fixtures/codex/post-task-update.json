@@ -1,0 +1,41 @@
+{
+  "session_id": "@SESSION@",
+  "turn_id": "turn-7",
+  "transcript_path": null,
+  "cwd": "@REPO@",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.2-sol",
+  "permission_mode": "default",
+  "tool_name": "mcp__@SERVER@__unit_task_update",
+  "tool_input": {
+    "unitId": "0193c0de-0000-7000-8000-00000000b001",
+    "taskId": "0193c0de-0000-7000-8000-00000000d001",
+    "request": {
+      "state": "Doing",
+      "workAttemptId": "0193c0de-0000-7000-8000-00000000c001"
+    }
+  },
+  "tool_response": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"id\":\"0193c0de-0000-7000-8000-00000000d001\",\"unitId\":\"0193c0de-0000-7000-8000-00000000b001\",\"versionId\":\"0193c0de-0000-7000-8000-00000000f003\",\"key\":\"refund-limit\",\"title\":\"Raise the limit SPEC-WORDS-NEVER-KEPT\",\"detail\":null,\"position\":1,\"state\":\"Doing\",\"stateReason\":null,\"engineeringBlocks\":[],\"productScenarios\":[],\"workAttemptId\":\"0193c0de-0000-7000-8000-00000000c001\"}"
+      }
+    ],
+    "structuredContent": {
+      "id": "0193c0de-0000-7000-8000-00000000d001",
+      "unitId": "0193c0de-0000-7000-8000-00000000b001",
+      "versionId": "0193c0de-0000-7000-8000-00000000f003",
+      "key": "refund-limit",
+      "title": "Raise the limit SPEC-WORDS-NEVER-KEPT",
+      "detail": null,
+      "position": 1,
+      "state": "Doing",
+      "stateReason": null,
+      "engineeringBlocks": [],
+      "productScenarios": [],
+      "workAttemptId": "0193c0de-0000-7000-8000-00000000c001"
+    }
+  },
+  "tool_use_id": "call_task"
+}

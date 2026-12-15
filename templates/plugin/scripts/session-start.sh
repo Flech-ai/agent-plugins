@@ -1,32 +1,35 @@
 #!/bin/sh
 # {{label}}: what the agent is told when a session starts in a git checkout.
-# Local only: no network, no sign-in, nothing written. It looks at the working folder and nothing else.
+# Local only: no network, no sign-in. It looks at the working folder, and starts this session's state file in the plugin's
+# data folder (its first line, v=1; see flech-state.sh), which the other hooks read: the edit nudge comes only in a session
+# whose file was started. A session that is resumed keeps its file.
+# It removes this plugin's own state files untouched for more than 30 days: only *.state files directly in the data folder's
+# sessions/ (no folder below it, no link, never this session's file, nothing when sessions/ is itself a link).
 # It never fails the session: any error prints nothing, and the exit status is always 0.
-# Keep this file and hooks.json stable: Codex asks the person to trust them again whenever either changes.
+# Codex asks the person to trust the plugin's hooks again whenever the plugin changes; keep this file and hooks.json stable.
 
 trap 'exit 0' EXIT
-GIT_TERMINAL_PROMPT=0
-GIT_OPTIONAL_LOCKS=0
-export GIT_TERMINAL_PROMPT GIT_OPTIONAL_LOCKS
+. "${0%/*}/flech-state.sh" 2>/dev/null || exit 0
 
-say() {
-  command -v git >/dev/null 2>&1 || return 0
-  [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ] || return 0
+out=$(fh_session_facts 2>/dev/null)
+[ -n "$out" ] && printf '%s\n' "$out"
 
-  # Each fetch address with the user and any token taken off. One that still holds an @ afterwards is left out.
-  shown=$(git remote -v 2>/dev/null | awk '$3 == "(fetch)" { print $2 }' | head -n 3 \
-    | sed -e 's#^\([A-Za-z][A-Za-z0-9+.-]*://\)[^/]*@#\1#' -e 's#^[^/:]*@##' \
-    | awk 'length($0) > 0 && length($0) <= 120 && $0 !~ /@/ && $0 !~ /^[\/.~]/ && $0 !~ /[^A-Za-z0-9_.:\/~+-]/ { printf "%s%s", sep, $0; sep = ", " }')
-
-  if [ -n "$shown" ]; then
-    where="This folder is a git checkout (remotes: $shown)."
-  else
-    where="This folder is a git checkout."
-  fi
-
-  printf '%s\n' "The person uses Flech, which keeps what their team promised the people who use the product (Intents) and the work that delivers it (Units). $where Before changing what the product does for its users, the working-in-flech skill applies: its first step is calling work.here. A change no user would notice (a refactor, a typo, a test) needs nothing from Flech. The plugin's start skill shows where this checkout stands."
+# Old state files: `sessions/.` with `! -name . -prune` keeps find out of any folder below it; -type f leaves links alone.
+clean_old_states() {
+  _dir=$FH_DIR/sessions
+  [ -d "$_dir" ] && [ ! -L "$_dir" ] || return 0
+  find "$_dir/." ! -name . -prune -type f -name '*.state' ! -name "${FH_FILE##*/}" -mtime +30 -exec rm -f {} + 2>/dev/null
+  return 0
 }
 
-out=$(say 2>/dev/null)
-[ -n "$out" ] && printf '%s\n' "$out"
+start_state() {
+  fh_read_input
+  fh_fields "session_id"
+  fh_state_open || return 0
+  clean_old_states
+  [ -f "$FH_FILE" ] && return 0
+  # shellcheck disable=SC2119 # with no lines, fh_state_add writes the first line (v=1) only
+  fh_state_add
+}
+start_state >/dev/null 2>&1
 exit 0
