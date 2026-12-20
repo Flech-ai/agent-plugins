@@ -117,6 +117,9 @@ def plugin_files(env: dict, shared: dict, templates: Path) -> dict[str, str]:
                 "author": publisher,
                 "homepage": publisher["url"],
                 "keywords": ["flech", "mcp"],
+                # Loaded together with hooks/hooks.json (code.claude.com/docs/en/plugins-reference, "hooks"): the mod's own file,
+                # so hooks.json, which Codex reads too and asks the person to trust again whenever it changes, never names a module.
+                "hooks": "./hooks/start-mod.json",
             }
         ),
         f"{base}/.codex-plugin/plugin.json": as_json(

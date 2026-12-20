@@ -1,6 +1,6 @@
 {
   "name": "flech-beta",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Connects your agent to Flech (beta): the tools, the sign-in through your browser, and how to work there.",
   "author": {
     "name": "Flech",
@@ -10,5 +10,6 @@
   "keywords": [
     "flech",
     "mcp"
-  ]
+  ],
+  "hooks": "./hooks/start-mod.json"
 }

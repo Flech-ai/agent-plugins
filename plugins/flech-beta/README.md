@@ -54,6 +54,27 @@ The notes never come every turn. Each is written to the file before it is given,
 
 Codex asks you to allow the plugin's hooks before they run: type `/hooks` and trust them. Until you do, Codex skips them and everything else works as before. It asks again after each plugin update, because Codex checks the whole plugin folder before it runs a hook.
 
+## Start work from the Roadmap (Claude Code)
+
+On Claude Code 2.1.287 or later the plugin also brings a mod: code that runs inside Claude Code (`hooks/start-mod.ts`). It lets you start a Unit's work from its card on the Roadmap and follow it there:
+
+- While a Claude Code session is open in a checkout of a repository your workspace has, and the plugin is signed in, the session checks in with Flech every 5 seconds. The card's Start menu then lists it, as "Your Claude Code" and the folder's name.
+- When you pick it, the session takes the work and is handed Flech's instruction as a message from the Flech plugin, never as if you had typed it. A session in the middle of a turn takes it at once and starts on it when the turn ends.
+- An answer you give on the card is handed to the session the same way, quoted as you wrote it. Stop on the card ends the turn that is running.
+- When your agent needs your OK to run a shell command Claude Code would ask you about anyway (its own prompt, not a rule you or your organisation set), the OK shows on the card and in a pane in Claude Code at once. Answer it in either place: the first answer counts and the other one closes. Escape in the pane leaves it to Claude Code's own prompt, and the card then says "Answer it on your machine.". In auto mode or plan mode the mod never holds an OK. The card holds an OK only when it shows everything Allow approves: an OK for a file change or for another tool's call (whose diff or arguments only Claude Code's dialog shows) is asked in Claude Code, and the card says "Answer it on your machine.".
+
+What it sends Flech, through the plugin's own signed-in connection and nothing else: a key for the session (made from Claude Code's session id), the working folder's name, the checkout's remotes with any user name or token taken off, whether the session is busy, and for an OK the shell command, whole and with any credential Claude Code finds masked, when it fits on one line of 200 characters (for any other OK, a fixed text only). A longer or multi-line command, or one with characters the card cannot show as they are, is never cut: the card says "Answer it on your machine." and Claude Code asks you. Never your code, a file or what your agent writes.
+
+Everything else in this plugin works without the mod, and the Start menu still offers "Open in Claude Code", "Open in Codex" and "Copy the line", where your agent takes the work itself. That is how it goes:
+
+- in Codex, which never loads the mod;
+- on Claude Code older than 2.1.287;
+- where your organisation's managed settings set `allowManagedModsOnly` (Claude Code then refuses mods a person installed, this one included), `allowManagedHooksOnly` or `disableAllHooks`;
+- in a session with nothing on screen (`claude -p`, a script), which never checks in;
+- while the plugin is not signed in (it looks again each minute).
+
+Without the mod the card still shows what your agent reports, and your agent hears your answers and a Stop when it reads the Unit's work in Flech, but an OK is asked on your machine only.
+
 ## Check it
 
 Ask your agent to call `accounts.list`. It should answer with your Flech accounts.
@@ -109,4 +130,5 @@ codex plugin remove flech-beta@flech
 - `.mcp.json`: the server's address, the public sign-in client, and the plugin's name and version, which your agent sends with each request so Flech can tell you when a newer plugin is out. There is no secret in this plugin.
 - `skills/working-in-flech`: a short page that tells your agent how to work in Flech. The full guide comes from Flech itself each time your agent connects.
 - `skills/start`: the skill you call to see where this checkout stands in Flech.
+- `hooks/start-mod.json` and `hooks/start-mod.ts`: the mod (Claude Code 2.1.287 or later), named only in Claude Code's manifest. It runs inside Claude Code, reaches Flech only through the plugin's own connection, and writes no file.
 - `hooks/hooks.json` and `scripts/`: the hooks above, in plain `sh` (they need only `sh`, `awk`, `sed`, `grep`, `tr`, `cut`, `git` and, at session start, `find`). `session-start.sh` looks only at your working folder (whether it is a git checkout, and its remotes with any user name or token taken off) and prints a few lines for your agent; `pre-edit-nudge.sh`, `record-edit.sh`, `record-flech-answers.sh`, `commit-reminder.sh`, `stop-report.sh` and `subagent-start.sh` share `flech-state.sh`, which reads and writes the session's file. None sends anything anywhere, and none fails your session: a hook that cannot read or write its file lets the edit through and holds nothing.

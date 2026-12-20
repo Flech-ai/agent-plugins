@@ -2,6 +2,13 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.5.0
+
+- Start a Unit's work from its card on Flech's Roadmap and follow it there (Claude Code 2.1.287 or later). The plugin brings a mod, code that runs inside Claude Code: while a session is open in a checkout of your workspace's repository it checks in with Flech every 5 seconds, so the card's Start menu lists it. Pick it and the session takes the work, handed over as a message from the Flech plugin, never as if you had typed it. Your answers on the card reach the session the same way, and Stop ends the turn that is running.
+- When your agent needs your OK to run a shell command Claude Code would ask you about anyway, the OK shows on the card and in a pane in Claude Code: answer it in either place, and the other one closes. Escape leaves it to Claude Code's own prompt, and the card says to answer it on your machine. A file change or another tool's call is asked in Claude Code only, since only its dialog shows the change. In auto mode, plan mode, or for a rule you or your organisation set, the OK stays with Claude Code.
+- The mod sends Flech only a key for the session, the folder's name, the checkout's remotes without any user name or token, whether the session is busy, and an OK's command when it fits whole on one line of 200 characters (a longer one is asked on your machine only, never cut); never your code. It uses the plugin's own sign-in.
+- Without the mod nothing changes: Codex never loads it, nor does Claude Code where an organisation allows only its own mods (`allowManagedModsOnly`). The Start menu's "Open in Claude Code", "Open in Codex" and "Copy the line" work everywhere.
+
 ## flech-beta 0.4.0
 
 - Your agent and Flech stay in step while it works, through hooks that run on your machine and send nothing anywhere. The first time your agent edits a file in a checkout with no Unit in work, the edit is held once with a note saying where the change belongs; a change no user would notice goes through when tried again. After a commit or push, your agent is reminded that the task it finishes can be marked Done in Flech. When files changed (by an edit or a commit) and nothing was reported to Flech since, the end of the turn is held once so your agent reports the work, or says that Flech could not be reached; after a report it is held again only when more files change. Helper agents are told the same.

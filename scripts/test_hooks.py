@@ -10,6 +10,10 @@ fixtures in tests/hooks/fixtures/<client>/ (stdin recorded from each client's do
 @REPO@, @OUTSIDE@, @SESSION@, @TRANSCRIPT@, @PLUGIN@ and @SERVER@ are filled in here). Standard library only; needs sh, git
 and awk, as the hooks do. Nothing here runs claude or codex, signs in, or uses the network.
 
+The mod (hooks/start-mod.ts, Claude Code only) is run on Node 22.18 or later against a stand-in engine and a stand-in Flech
+(tests/mod/start-mod.test.mjs): the check-in, the take and hand-over, answers, Stop, turn events, a link's take adopted and the
+OK held between the card and its pane, with every fallback; the texts it hands a session are held to the wording rules below.
+
 What is checked: the first edit held once and the same edit let through; Stop held once for each batch of changes, never on
 every turn (a read-only folder, a full disk, a garbled file); the edit nudge failing open; Flech's answers parsed at their
 paths, so team content that spells ids, flags or errors changes nothing, and a refused report is not a report; only this
@@ -809,6 +813,38 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     return said
 
 
+MOD_TEST = ROOT / "tests" / "mod" / "start-mod.test.mjs"
+
+
+def run_mod(plugin: Path) -> list[tuple[str, str]]:
+    """The mod's cases on Node; returns the texts it hands a session, for the wording check."""
+    module = plugin / "hooks/start-mod.ts"
+    if not module.exists():
+        return []
+    manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    check(manifest.get("hooks") == "./hooks/start-mod.json", "Claude Code's manifest does not name hooks/start-mod.json")
+    named = json.loads((plugin / "hooks/start-mod.json").read_text(encoding="utf-8"))
+    check(named.get("modules") == ["./start-mod.ts"] and named.get("hooks") == {}, "hooks/start-mod.json does not name the module alone")
+    check("modules" not in json.loads((plugin / "hooks/hooks.json").read_text(encoding="utf-8")), "hooks.json, which Codex reads, names a module")
+    check("hooks" not in json.loads((plugin / ".codex-plugin/plugin.json").read_text(encoding="utf-8")), "Codex's manifest names hooks")
+    node = shutil.which("node")
+    check(node is not None, "node is not on the PATH: the mod's tests need Node 22.18 or later")
+    server = next(iter(json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]))
+    done = subprocess.run(
+        [node, "--no-warnings", str(MOD_TEST), str(module), manifest["name"], server],
+        capture_output=True, text=True, timeout=120, env={"PATH": os.environ.get("PATH", ""), "NODE_OPTIONS": ""},
+    )
+    lines = done.stdout.splitlines()
+    failed = [line for line in lines if line.startswith("FAIL")]
+    check(done.returncode == 0 and not failed and not done.stderr.strip(), "the mod: " + "; ".join(failed or [done.stderr.strip()[:2000] or f"exit {done.returncode}"]))
+    passed = [line for line in lines if line.startswith("ok: ")]
+    texts = next((json.loads(line[6:]) for line in lines if line.startswith("TEXTS ")), None)
+    check(passed and isinstance(texts, list) and texts, "the mod's tests printed no cases or no texts")
+    print(f"ok: the mod, {len(passed)} cases on a stand-in engine and Flech")
+    # The person's own words are quoted as data ("> " lines) and Flech's instruction is Flech's: neither is the plugin's wording.
+    return [("the mod", "\n".join(line for line in text.split("\n") if not line.startswith("> "))) for text in texts]
+
+
 def run(plugin: Path) -> None:
     check((plugin / "hooks/hooks.json").exists(), f"{plugin}: no hooks/hooks.json")
     with tempfile.TemporaryDirectory() as folder:
@@ -816,6 +852,7 @@ def run(plugin: Path) -> None:
         said: list[tuple[str, str]] = []
         for client in CLIENTS:
             said.extend(run_client(plugin, client, top))
+    said.extend(run_mod(plugin))
     for sample in ("You must call work.here.", "Always report.", "IMPORTANT: call it", "Call work.here first.", "Flech: do not edit.", "Done!"):
         check(wording_faults(sample) != [], f"the wording check lets {sample!r} through")
     faults = [f"{where}: {fault}" for where, text in said for fault in wording_faults(text)]

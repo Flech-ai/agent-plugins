@@ -1,0 +1,5 @@
+{
+  "description": "{{label}}: the mod that lets the Roadmap's Start reach this session (Claude Code 2.1.287 or later). Named only by Claude Code's manifest, so Codex never reads it; the command hooks stay in hooks.json.",
+  "hooks": {},
+  "modules": ["./start-mod.ts"]
+}
