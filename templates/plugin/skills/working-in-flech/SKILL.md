@@ -32,6 +32,17 @@ For example, you ask whether the booking app should send reminders by text now o
 
 A question about code only (a refactor, a test) is not recorded.
 
+## Record as you go, not afterwards
+
+{{label}} is where the team finds what was decided and why. Write it as it happens:
+
+- Before you change a Unit, ask what relies on it (`knowledge.context`, then `knowledge.depends-on`), so a change does not quietly drop something another part needs.
+- When you ask the person to choose between options, write your recommendation and its trade-off into the question, so the reason is kept with the choice.
+- When you make a choice yourself (a default, a limit, a trade-off between two ways), write it as a Decision block at that moment: the decision, why, its type, the options turned down and what follows. It stays Proposed until the person confirms it.
+- Begin your work with `unit.work.begin`, and report as you go with `unit.work.report`. The result names every check you ran and how it went, and the commit or pull request.
+- When you learn something the team should keep (a mistake that cost time, a rule that prevents it), propose it with `lesson.propose`.
+- When the work is done, propose the version with `unit.version.live` and the promises it delivers. The person accepts it in {{label}}.
+
 ## The guide comes from the server
 
 When you connect, the server sends its own working guide as its instructions. That guide is the current one: follow it, and where it differs from this page, it wins. It names the tool for each step and the order to call them in.

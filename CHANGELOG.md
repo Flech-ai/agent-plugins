@@ -2,6 +2,10 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.5.2
+
+- Your agent records as it works, not afterwards: before it changes a Unit it asks Flech what relies on it; a choice it makes itself (a default, a limit, a trade-off) is written as a Decision for you to confirm, with the options it turned down; a question it puts to you carries its recommendation and the trade-off; its report names every check it ran and how it went; a lesson worth keeping is proposed to your team; and finished work is proposed for you to accept.
+
 ## flech-beta 0.5.1
 
 - The Roadmap card shows an OK only when Claude Code really asks you. Before, every call the plugin, or another plugin, made to its own server showed there for a moment as an OK waiting for you, many times a minute while work ran.
