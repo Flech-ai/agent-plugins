@@ -237,6 +237,17 @@ export function wordsOf(tool: string, input: unknown, cwd: string): string {
   return tool
 }
 
+/**
+ * Whether a call is the model's own, the only kind that can put a question to the person. A plugin's call on `$`
+ * ($.mcp.call, $.tool.call: this mod's, another plugin's) passes tool.check too, with the engine's ask, yet nobody is
+ * asked; Claude Code 2.1.353 showed it, each such call's id starting `toolu_plugin_`. `next.origin` names who raised the
+ * call (`engine` for the model's); where a build gives none, the id decides.
+ */
+export function fromModel(origin: string | undefined, toolUseId: string | undefined): boolean {
+  if ((toolUseId ?? '').startsWith('toolu_plugin_')) return false
+  return origin === undefined || origin === 'engine'
+}
+
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
@@ -893,6 +904,8 @@ export const register: Register = on => {
   // The OK from the card: a hook that fails leaves the engine's own verdict, so the usual prompt shows.
   on('tool.check', async ($, e, next) => {
     const verdict = await next(e)
+    // A plugin's own call is never an OK: nobody sees its ask, so the card must not either.
+    if (!fromModel(next.origin?.plugin, e.tool_use_id)) return verdict
     return mod.check(e, verdict, {
       open: wait =>
         wait
@@ -905,7 +918,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('tool.run', async ($, e, next) => {
-    void mod.ran(e.tool_use_id).catch(() => undefined)
+    if (fromModel(next.origin?.plugin, e.tool_use_id)) void mod.ran(e.tool_use_id).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 

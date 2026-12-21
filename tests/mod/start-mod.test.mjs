@@ -734,6 +734,47 @@ await test('an OK for a file change or another tool\'s call is left to Claude Co
   }
 })
 
+/** A `next` as the engine hands it for a call `plugin` raised (`engine`: the model's own). */
+function nextFrom(plugin, verdict) {
+  return Object.assign(async () => verdict, { origin: { plugin, tier: plugin === 'engine' ? 'core' : 'user' } })
+}
+
+await test('a plugin\'s own calls are never OKs: no ask reaches the card, and a waiting OK is not cleared by them', async () => {
+  const s = await working()
+  const onCheck = s.find('tool.check').hook
+  const onRun = s.find('tool.run').hook
+  // An ask rule's OK, left to Claude Code's dialog: the card says to answer on the machine.
+  const rule = { decision: 'ask', rule: 'Bash(echo flech-proof-rule)' }
+  const ruleCall = okInput({ input: { command: 'echo flech-proof-rule' }, tool_use_id: 'toolu_01rule' })
+  check((await onCheck(s.engine.$, ruleCall, nextFrom('engine', rule))) === rule, 'the rule\'s verdict was changed')
+  await settle()
+  const before = s.flech.updates().length
+  // What the owner's run on Claude Code 2.1.353 showed: the probe's and the mod's own $.mcp.call, asked about every 2 s.
+  const plugins = [
+    ['another plugin', 'flech-proof-probe', 'toolu_plugin_aaa', 'mcp__plugin_flech-proof-probe_flech-proof-probe__proof_step'],
+    ['this plugin', 'flech-beta', 'toolu_plugin_bbb', 'mcp__plugin_flech-beta_flech-beta__unit_start_check'],
+    ['a settings hook', 'hook:PreToolUse', 'toolu_01hook', 'mcp__github__get_me'],
+    ['an id the engine made for a plugin', 'engine', 'toolu_plugin_ccc', 'mcp__plugin_x_y__z'],
+  ]
+  for (let i = 0; i < 12; i += 1) {
+    for (const [what, plugin, id, tool] of plugins) {
+      const call = { tool, input: {}, tool_use_id: id, approver: 'person' }
+      check((await onCheck(s.engine.$, call, nextFrom(plugin, ask))) === ask, `${what}: the verdict was changed`)
+      await onRun(s.engine.$, { tool, tool_use_id: id, input: {} }, nextFrom(plugin, { result: {} }))
+    }
+  }
+  await settle()
+  check(s.flech.updates().length === before, `plugin calls sent ${s.flech.updates().length - before} updates`)
+  check(s.engine.opened.length === 0, 'a pane opened for a plugin\'s call')
+  // The person allows it in Claude Code's dialog: its run clears the card, with allow.
+  await onRun(s.engine.$, { tool: 'Bash', tool_use_id: 'toolu_01rule', input: {} }, nextFrom('engine', { result: {} }))
+  await settle()
+  const here = s.flech.updates().filter(u => u.event === 'ok-answered-here')
+  const asked = s.flech.updates().filter(u => u.event === 'ok-asked')
+  check(asked.length === 1 && asked[0].words === 'echo flech-proof-rule' && asked[0].canHold === false, JSON.stringify(asked))
+  check(here.length === 1 && here[0].okId === asked[0].okId && here[0].allow === true, JSON.stringify(here))
+})
+
 await test('a redaction that fails leaves the OK to Claude Code, and sends no words', async () => {
   const { s, verdict, asked } = await okOf('npm test', t => (t.engine.redactFails = true))
   check((await verdict) === ask && s.engine.opened.length === 0, 'held')
@@ -789,6 +830,8 @@ await test('the words of an OK: the whole command, a file in the folder, a tool\
     check(!mod.fitsCard(odd), `${JSON.stringify(odd)} fits the card`)
   }
   check(mod.fitsCard('git push origin main --force-with-lease # ok: ünïcode, 日本'), 'ordinary words')
+  check(mod.fromModel('engine', 'toolu_01x') && mod.fromModel(undefined, 'toolu_01x'), 'the model\'s call')
+  check(!mod.fromModel('flech-beta', 'toolu_01x') && !mod.fromModel('engine', 'toolu_plugin_1') && !mod.fromModel('hook:Stop', 'toolu_01x'), 'a plugin\'s call')
   check(Object.values(mod.UNSHOWN_WORDS).every(mod.fitsCard), 'the fixed texts fit')
 })
 

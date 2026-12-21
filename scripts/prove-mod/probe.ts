@@ -19,6 +19,19 @@ const OAUTH = 'flech-oauth'
 const MOD_PREFIX = 'mcp__plugin_flech-proof_flech-proof__'
 const OAUTH_PREFIX = `mcp__plugin_flech-proof-probe_${OAUTH}__`
 const CHECK = /unit[._]start[._]check$/
+/** The proof's own commands, told apart by name only: no command's text reaches the stand-in. */
+const STEPS: [RegExp, string][] = [
+  [/^touch proof-ok\.txt$/, 'touch'],
+  [/^echo flech-proof-rule$/, 'rule'],
+  [/^sleep \d+$/, 'sleep'],
+]
+const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+
+function stepOf(input: unknown): string | null {
+  const command = typeof input === 'object' && input !== null ? (input as { command?: unknown }).command : undefined
+  if (typeof command !== 'string') return null
+  return STEPS.find(([pattern]) => pattern.test(command.trim()))?.[1] ?? null
+}
 
 function textOf(result: McpResult): string {
   const first = (result.content ?? [])[0] as { type?: string; text?: unknown } | undefined
@@ -81,7 +94,8 @@ export const register: Register = on => {
         if (oauth.isConnected) {
           await note('oauth-connect', { isConnected: true, server: oauth.server })
           const calls: [string, Record<string, unknown>][] = [
-            ['accounts.list', {}],
+            // Flech's accounts.list takes a page (dev, 21 December 2026).
+            ['accounts.list', { page: 1 }],
             ['unit.start.check', { sessionKey: '0'.repeat(32), remotes: [], folder: 'flech-proof', idle: true, heldRequestId: null }],
           ]
           for (const [tool, args] of calls) {
@@ -122,6 +136,10 @@ export const register: Register = on => {
     const verdict = await next(e)
     void note?.('check', {
       tool: e.tool,
+      step: stepOf(e.input),
+      // Who raised the call: the mod takes only `engine` (the model's) as an OK, so this is what proves it on a real build.
+      origin: next.origin?.plugin ?? null,
+      originTier: next.origin?.tier ?? null,
       toolUseId: e.tool_use_id,
       approver: e.approver ?? null,
       decision: verdict.decision,
@@ -136,13 +154,16 @@ export const register: Register = on => {
 
   on('tool.run', async ($, e, next) => {
     const ran = await next(e)
-    void note?.('run', { tool: e.tool, toolUseId: e.tool_use_id, denied: ran.deny !== undefined, isError: ran.isError === true })
+    // At tool.run a built-in tool's arguments sit on the event itself (`e.command`), at tool.check under `input`.
+    void note?.('run', { tool: e.tool, step: stepOf(e), origin: next.origin?.plugin ?? null, toolUseId: e.tool_use_id, denied: ran.deny !== undefined, isError: ran.isError === true })
     return ran
   }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
     const started = await next(e)
-    if (e.agentId === undefined) void note?.('turn-start', { turnId: e.turnId, head: e.text.slice(0, 160) })
+    // The head shows how the engine frames a plugin's prompt; the ids say whose hand-over the turn is (the frame comes first,
+    // so a request's id can lie past the head).
+    if (e.agentId === undefined) void note?.('turn-start', { turnId: e.turnId, head: e.text.slice(0, 160), ids: [...new Set(e.text.match(ID) ?? [])].slice(0, 8) })
     return started
   })
 

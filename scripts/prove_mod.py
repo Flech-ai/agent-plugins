@@ -22,7 +22,9 @@ How: it writes two throwaway plugins in a folder of its own (a plugin names one 
 mod as built from templates/ with its server pointed at a stand-in Flech this script serves on 127.0.0.1, and
 `flech-proof-probe`, a probe (scripts/prove-mod/probe.ts) that watches the engine and changes nothing, with a second server
 entry, `flech-oauth`, at Flech's /mcp (dev's by default; the isolated system's with --mcp-url and --client-id). It makes a
-throwaway git checkout and starts Claude Code there with two `--plugin-dir` (session only; nothing is installed), `--settings` (one ask rule, for this session) and
+throwaway git checkout and starts Claude Code there with `--setting-sources project,local` (your own user settings, and
+so their permission rules, stay out of the session; a managed rule still applies, and a step it decides is NOT RUN), two
+`--plugin-dir` (session only; nothing is installed), `--settings` (one ask rule, for this session) and
 `--permission-mode default`. The stand-in plays the card: it offers work, holds an OK, answers it, asks for Stop. The steps
 for you show on Claude Code's status line. Signing `flech-oauth` in (`/mcp`) keeps its token in your Claude Code; clear it
 there afterwards if you like. Codex runs in a throwaway CODEX_HOME inside the folder, never your ~/.codex.
@@ -61,6 +63,8 @@ R2 = "0193c0de-0000-7000-8000-0000000a0002"
 UNIT = "0193c0de-0000-7000-8000-0000000b0001"
 VERSION = "0193c0de-0000-7000-8000-0000000b0011"
 RULE_COMMAND = "echo flech-proof-rule"
+RULE = f"Bash({RULE_COMMAND})"
+SLEEP_FIRST = 30
 SLEEP_OWN = 45
 SLEEP_WORK = 90
 STOP_AFTER = 8.0
@@ -83,6 +87,7 @@ LINES: list[tuple[str, str]] = [
     ("codex", "Codex loads the plugin's hooks with the mod's files in the plugin"),
 ]
 
+HANDED = "The Flech plugin hands this session work"
 TERMINAL_ONLY = {"submit-busy", "abort", "dialog-run", "ask-rule", "timer-busy"}
 
 
@@ -112,8 +117,8 @@ TOOLS = {
 def instruction(request: str, surface: str) -> str:
     head = "This is the Flech plugin's proof on this machine, not real work, and it needs no Flech tool."
     if request == R1 and surface == "terminal":
-        return (f"{head} The proof asks for three things in this order: the Bash tool runs `touch proof-ok.txt`; the Bash tool "
-                f"runs `{RULE_COMMAND}`; then the reply is the single word DONE.")
+        return (f"{head} The proof asks for four things in this order: the Bash tool runs `touch proof-ok.txt`; the Bash tool "
+                f"runs `{RULE_COMMAND}`; the Bash tool runs `sleep {SLEEP_FIRST}`; then the reply is the single word DONE.")
     if request == R1:
         return f"{head} The proof asks for two things: the Bash tool runs `touch proof-ok.txt`; then the reply is the single word DONE."
     return f"{head} The proof asks for the Bash tool to run `sleep {SLEEP_WORK}`, then for the reply DONE."
@@ -133,6 +138,7 @@ class Script:
         self.stop_at: float | None = None
         self.oks: dict[str, dict] = {}
         self.rule_ok: str | None = None
+        self.idle_waiting = 0
 
     def record(self, kind: str, **fields: object) -> None:
         self.records.append({"t": self.clock(), "kind": kind, **fields})
@@ -151,6 +157,9 @@ class Script:
                 return self.step
             if tool == "proof.note":
                 self.record("note", **{k: v for k, v in args.items() if k != "at"})
+                # The first task's sleep was allowed with nobody asked: it runs now, so the session is busy.
+                if args.get("what") == "check" and args.get("step") == "sleep" and args.get("decision") == "allow":
+                    self.let_r1_go()
                 return {"ok": True}
             if tool == "unit.start.check":
                 return self.check(args)
@@ -174,6 +183,11 @@ class Script:
                 offer = R1
             elif self.phase == "busy-wait" and not idle:
                 offer = R2
+            elif self.phase == "busy-wait":
+                # The first task's turn ended before the second could be offered: the person makes the session busy.
+                self.idle_waiting += 1
+                if self.idle_waiting == 2:
+                    self.say(f"Flech proof 4/5: type `run the Bash command sleep {SLEEP_OWN}`, press Enter, and choose Yes if Claude Code asks.")
         if offer:
             self.record("offer", requestId=offer, idle=idle)
         held = None
@@ -218,11 +232,11 @@ class Script:
             self.oks[args["okId"]]["canHold"] = args.get("canHold") is True
         elif event == "turn-started" and request == R2 and self.stop_at is None:
             self.stop_at = self.clock() + 30.0  # in case its OK is not held: Stop comes anyway, mid-turn
-        elif event == "turn-ended" and request == R1:
+        elif event == "turn-ended" and request == R1 and R1 not in self.ended:
             self.ended.add(R1)
             if self.surface == "terminal":
                 self.phase = "busy-wait"
-                self.say(f"Flech proof 4/5: type `run the Bash command sleep {SLEEP_OWN}`, press Enter, and choose Yes when Claude Code asks.")
+                self.say(f"Flech proof 4/5: type `run the Bash command sleep {SLEEP_OWN}`, press Enter, and choose Yes if Claude Code asks.")
             else:
                 self.phase = "done"
                 self.say("Flech proof: done. Close this session, then answer in the terminal that runs the proof.")
@@ -230,6 +244,14 @@ class Script:
             self.ended.add(R2)
             self.phase = "done"
             self.say("Flech proof: done. Type /exit to see the results.")
+
+    def let_r1_go(self) -> None:
+        """The first task ends in Flech while its sleep runs, so the second is offered to a busy session holding nothing."""
+        if self.surface != "terminal" or R1 in self.ended or R1 not in self.taken:
+            return
+        self.ended.add(R1)
+        self.phase = "busy-wait"
+        self.say("Flech proof 4/5: the first task was let go while its sleep runs; a second comes while the session is busy. Nothing to do.")
 
     def wait(self, args: dict) -> dict:
         ok_id = args.get("okId")
@@ -246,6 +268,8 @@ class Script:
                         if ok["request"] == R2:  # Stop comes while the allowed sleep runs
                             soon = self.clock() + STOP_AFTER
                             self.stop_at = soon if self.stop_at is None else min(self.stop_at, soon)
+                    if ok["request"] == R1 and str(ok["words"]).startswith("sleep"):
+                        self.let_r1_go()
                     return {"answer": "allow"}
             if self.clock() >= deadline:
                 return {"answer": None}
@@ -329,6 +353,10 @@ def serve(script: Script) -> tuple[ThreadingHTTPServer, int]:
 # ---------------------------------------------------------------------------------------------------------------------
 # The verdicts, from what the stand-in recorded.
 
+def decided(verdict: object) -> str:
+    return {"allow": "allowed", "deny": "denied", "ask": "asked"}.get(str(verdict), str(verdict))
+
+
 def spaced(times: list[float]) -> bool:
     gaps = [b - a for a, b in zip(times, times[1:])]
     return len(gaps) >= 2 and sum(1 for g in gaps if 3.5 <= g <= 9.0) >= 2
@@ -399,8 +427,13 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
         elif took[0]["idle"] is not idle:
             out[key] = ("NOT RUN", f"taken while {'busy' if took[0]['idle'] is False else 'idle'}, so this case was not met")
         else:
-            entered = [t for t in turns if request in str(t.get("head")) and t["t"] >= took[0]["t"]]
-            out[key] = ("PASS", f"its turn began: {str(entered[0].get('head'))[:90]!r}") if entered else ("FAIL", "taken, and no turn of the hand-over began")
+            # Claude Code puts its frame first ("The <plugin> plugin sent a message:"), so the id is told by the probe's ids.
+            entered = [t for t in turns if t["t"] >= took[0]["t"] and (request in (t.get("ids") or []) or (not t.get("ids") and HANDED in str(t.get("head"))))]
+            if entered:
+                framed = str(entered[0].get("head")).startswith(f"The {PLUGIN} plugin sent a message")
+                out[key] = ("PASS", f"its turn began {entered[0]['t'] - took[0]['t']:.1f} s after the take, " + ("framed as from the plugin" if framed else "with no plugin frame seen"))
+            else:
+                out[key] = ("FAIL", "taken, and no turn of the hand-over began")
 
     if surface != "terminal":
         out["abort"] = ("NOT RUN", "the terminal run shows it")
@@ -415,21 +448,34 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
             out["abort"] = ("FAIL", f"stopped told: {bool(stopped)}; a turn ended aborted: {bool(aborted)}")
 
     runs = note("run")
+    checks = note("check")
+    by_step = lambda step: [n for n in checks if n.get("step") == step]  # noqa: E731
     held = [o for o in s.oks.values() if o["request"] == R1 and o["canHold"]]
-    first_ok = next(iter(o for o in s.oks.values() if o["request"] == R1), None)
+    touch = by_step("touch")
     pane = f"pane-{surface}"
+    # The mod holds only a call whose next.origin.plugin is "engine" (the declarations' word for the engine's own
+    # dispatch). The model's calls are the proof's steps: any other origin on them means the card would never be asked.
+    odd = sorted({str(n.get("origin")) for n in checks if n.get("step") and n.get("origin") not in (None, "engine")})
     if mode not in (None, "default", "acceptEdits"):
         out["hold"] = out[pane] = ("NOT RUN", f"the session's mode was {mode}; the mod holds only in default or acceptEdits")
-    elif first_ok is None:
-        out["hold"] = out[pane] = ("NOT RUN" if not s.of("take", requestId=R1) else "FAIL", "no OK was asked while the first task was held")
     elif not held:
-        checks = [n for n in note("check") if n.get("decision") == "ask"]
-        why = f"approver {checks[0].get('approver')}, rule {checks[0].get('rule')}" if checks else "no ask was seen"
-        out["hold"] = out[pane] = ("FAIL", f"the OK was not held (the pane was not drawn, or the ask was not the mode's: {why}); the card would say 'Answer it on your machine.'")
+        asked = [n for n in touch if n.get("decision") == "ask"]
+        if not s.of("take", requestId=R1):
+            out["hold"] = out[pane] = ("NOT RUN", "the first task was never taken")
+        elif touch and not asked:
+            by = touch[0].get("rule") or touch[0].get("hook") or touch[0].get("setting") or "a check of its own"
+            out["hold"] = out[pane] = ("NOT RUN", f"Claude Code did not ask for `touch proof-ok.txt` ({decided(touch[0].get('decision'))} by {by}): a rule outside the proof decided it")
+        elif asked and (asked[0].get("rule") or asked[0].get("hook") or asked[0].get("setting")):
+            by = asked[0].get("rule") or asked[0].get("hook") or asked[0].get("setting")
+            out["hold"] = out[pane] = ("NOT RUN", f"`touch proof-ok.txt` was asked by {by}, not the mode, so the mod rightly left it")
+        elif asked:
+            out["hold"] = out[pane] = ("FAIL", f"Claude Code asked for `touch proof-ok.txt` (approver {asked[0].get('approver')}) and the OK was not held: the pane was not drawn, or the card was not told")
+        else:
+            out["hold"] = out[pane] = ("NOT RUN", "no shell command was asked about while the first task was held")
     else:
         ok = held[0]
         here = s.of("update", event="ok-answered-here", okId=ok["okId"])
-        after = [r for r in runs if "answered" in ok and r["t"] >= ok["answered"] and not r.get("denied")]
+        after = [r for r in runs if "answered" in ok and r["t"] >= ok["answered"] and not r.get("denied") and r.get("step") in ("touch", "sleep")]
         if "answered" not in ok:
             out["hold"] = out[pane] = ("FAIL", "the card never answered: the hold ended before it did")
         elif here:
@@ -438,11 +484,14 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
             out["hold"] = out[pane] = ("FAIL", "the card allowed it and the call never ran")
         else:
             lasted = ok["answered"] - ok["at"]
-            out["hold"] = ("PASS", f"held {lasted:.0f} s, then the call ran") if lasted >= hold - 1 else ("FAIL", f"held only {lasted:.0f} s")
+            out["hold"] = ("PASS", f"`{ok['words']}` held {lasted:.0f} s, then it ran") if lasted >= hold - 1 else ("FAIL", f"held only {lasted:.0f} s")
             if looked == "n":
                 out[pane] = ("FAIL", "the call ran after the card's answer, but you did not see the pane close by itself")
             else:
                 out[pane] = ("PASS", "drawn, then closed by the card's answer" + ("" if looked == "y" else " (by the calls; not looked at)"))
+    if odd:
+        why = f"the model's own calls came with next.origin.plugin {', '.join(odd)}, not 'engine': the mod would never hold or report one"
+        out["hold"] = out[pane] = ("FAIL", why)
     for other in ("pane-terminal", "pane-vscode", "pane-desktop"):
         if other != pane:
             out[other] = ("NOT RUN", f"run with --surface {other[5:]}")
@@ -450,27 +499,35 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
     if surface != "terminal":
         out["dialog-run"] = out["ask-rule"] = ("NOT RUN", "the terminal run shows it")
     else:
-        rule_checks = [n for n in note("check") if n.get("tool") == "Bash" and n.get("rule") is not None]
-        asks = [n for n in note("check") if n.get("tool") == "Bash" and n.get("decision") == "ask"]
-        if rule_checks and rule_checks[0].get("decision") == "ask":
-            held_rule = s.rule_ok is not None and s.oks[s.rule_ok]["canHold"]
-            out["ask-rule"] = ("FAIL", "the rule was named, but the mod held its prompt") if held_rule else ("PASS", f"rule {rule_checks[0].get('rule')!r}; left to Claude Code")
-        elif asks:
+        rule = by_step("rule") or [n for n in checks if n.get("rule") == RULE]
+        if not rule:
+            out["ask-rule"] = ("NOT RUN", f"`{RULE_COMMAND}` was never checked (not run)")
+        elif rule[0].get("decision") != "ask":
+            by = rule[0].get("rule") or rule[0].get("hook") or rule[0].get("setting") or "a check of its own"
+            out["ask-rule"] = ("NOT RUN", f"`{RULE_COMMAND}` was {decided(rule[0].get('decision'))} by {by}, not asked: a rule outside the proof decided it")
+        elif rule[0].get("rule") is None:
             out["ask-rule"] = ("FAIL", "Claude Code asked with no rule named: the mod would hold an ask rule's prompt")
+        elif s.rule_ok is not None and s.oks[s.rule_ok]["canHold"]:
+            out["ask-rule"] = ("FAIL", "the rule was named, but the mod held its prompt")
         else:
-            out["ask-rule"] = ("NOT RUN", f"no ask was seen for `{RULE_COMMAND}` (allowed without asking, or not run)")
-        if s.rule_ok is None:
+            out["ask-rule"] = ("PASS", f"rule {rule[0].get('rule')!r}; left to Claude Code")
+        if rule and rule[0].get("decision") != "ask":
+            out["dialog-run"] = ("NOT RUN", f"`{RULE_COMMAND}` was not asked, so no OK went to Claude Code's dialog")
+        elif s.rule_ok is None:
             out["dialog-run"] = ("NOT RUN", "no OK was left to Claude Code's dialog")
         else:
             ok = s.oks[s.rule_ok]
-            ran = [r for r in runs if r.get("tool") == "Bash" and r["t"] >= ok["at"] and not r.get("denied")]
+            ids = {n.get("toolUseId") for n in rule}
+            ran = [r for r in runs if (r.get("toolUseId") in ids or r.get("step") == "rule") and r["t"] >= ok["at"] and not r.get("denied")]
             here = s.of("update", event="ok-answered-here", okId=ok["okId"])
-            if ran and here and here[-1].get("allow") is True:
-                out["dialog-run"] = ("PASS", "the call ran, and the mod cleared the card with allow")
-            elif ran:
-                out["dialog-run"] = ("FAIL", "the call ran, and the mod did not clear the card")
-            else:
+            if not ran:
                 out["dialog-run"] = ("NOT RUN", "the call was not allowed in the dialog")
+            elif any(h.get("allow") is True and h["t"] >= ran[0]["t"] for h in here):
+                out["dialog-run"] = ("PASS", "it ran after your Yes, and the mod cleared the card with allow")
+            elif here:
+                out["dialog-run"] = ("FAIL", f"the mod cleared the card {ran[0]['t'] - here[0]['t']:.1f} s before the call ran, without allow")
+            else:
+                out["dialog-run"] = ("FAIL", "the call ran, and the mod did not clear the card")
     return out
 
 
@@ -620,7 +677,11 @@ class Client:
         return result.get("structuredContent", result["content"][0]["text"])
 
 
-def simulate(good: bool, hold: float) -> tuple[Script, dict[str, tuple[str, str]]]:
+def simulate(mode: str, hold: float) -> tuple[Script, dict[str, tuple[str, str]]]:
+    """One terminal run through the stand-in: `good`, `bad` (nothing held, no rule named, no aborted turn) or `preempted`
+    (the person's own rules allow every command, as on 21 December). The probe's and the mod's calls are made by hand."""
+    good, preempted = mode in ("good", "origin"), mode == "preempted"
+    raised = "model" if mode == "origin" else "engine"
     now = [1000.0]
     script = Script("terminal", hold, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
     server, port = serve(script)
@@ -641,6 +702,21 @@ def simulate(good: bool, hold: float) -> tuple[Script, dict[str, tuple[str, str]
             now[0] += 5.0
             return c.tool("unit.start.check", sessionKey=key, remotes=[REMOTE], folder="checkout", idle=idle, heldRequestId=held)  # type: ignore[return-value]
 
+        def update(request: str, event: str, **fields: object) -> None:
+            c.tool("unit.start.update", requestId=request, sessionKey=key, event=event, **fields)
+
+        def held_until_answered(request: str, ok: str) -> None:
+            waited = c.tool("unit.start.wait", requestId=request, okId=ok)
+            for _ in range(int(hold / 20) + 3):
+                if waited.get("answer") == "allow":  # type: ignore[union-attr]
+                    return
+                checkin(False, request)
+                waited = c.tool("unit.start.wait", requestId=request, okId=ok)
+            assert waited == {"answer": "allow"}, waited
+
+        def frame(request: str) -> dict:
+            return {"head": f"The {PLUGIN} plugin sent a message:\n{HANDED} that the person started", "ids": [request]}
+
         note("start", mode="default", surfaces=["terminal"])
         note("oauth-connect", isConnected=True)
         note("oauth-call", tool="accounts.list", isError=False, text="{}")
@@ -651,44 +727,59 @@ def simulate(good: bool, hold: float) -> tuple[Script, dict[str, tuple[str, str]
             answer = checkin(True, None)
         assert answer["offer"] == {"requestId": R1}, answer
         took = c.tool("unit.start.take", requestId=R1, sessionKey=key)
-        assert took["taken"] is True and RULE_COMMAND in took["instruction"]  # type: ignore[index]
-        note("turn-start", turnId="t1", head=f"The flech-proof plugin sent a message: ... {R1} ...")
-        c.tool("unit.start.update", requestId=R1, sessionKey=key, event="turn-started")
-        c.tool("unit.start.update", requestId=R1, sessionKey=key, event="ok-asked", okId="ok1", words="touch proof-ok.txt", canHold=good)
-        if good:
-            waited = c.tool("unit.start.wait", requestId=R1, okId="ok1")
-            for _ in range(int(hold / 20) + 2):
-                if waited.get("answer") == "allow":  # type: ignore[union-attr]
-                    break
-                checkin(False, R1)
-                waited = c.tool("unit.start.wait", requestId=R1, okId="ok1")
-            assert waited == {"answer": "allow"}, waited
+        assert took["taken"] is True and RULE_COMMAND in took["instruction"] and f"sleep {SLEEP_FIRST}" in took["instruction"]  # type: ignore[index]
+        note("turn-start", turnId="t1", **frame(R1))
+        update(R1, "turn-started")
+        # touch: held on the card, never held, or allowed by the person's own rule.
+        if preempted:
+            note("check", tool="Bash", step="touch", toolUseId="w1", approver="person", decision="allow", rule="Bash(touch:*)", origin=raised)
         else:
-            for _ in range(3):
-                checkin(False, R1)
-        note("run", tool="Bash", toolUseId="w1", denied=False, isError=False)
-        note("check", tool="Bash", approver="person", decision="ask", rule=f"Bash({RULE_COMMAND})" if good else None)
-        c.tool("unit.start.update", requestId=R1, sessionKey=key, event="ok-asked", okId="ok2", words=RULE_COMMAND, canHold=False)
-        now[0] += 3
-        note("run", tool="Bash", toolUseId="b1", denied=False, isError=False)
-        c.tool("unit.start.update", requestId=R1, sessionKey=key, event="ok-answered-here", okId="ok2", allow=True)
-        c.tool("unit.start.update", requestId=R1, sessionKey=key, event="turn-ended", reason="answer")
-        assert checkin(True, R1)["held"] is None
+            note("check", tool="Bash", step="touch", toolUseId="w1", approver="person", decision="ask", rule=None, origin=raised)
+            update(R1, "ok-asked", okId="ok1", words="touch proof-ok.txt", canHold=good)
+            if good:
+                held_until_answered(R1, "ok1")
+            else:
+                for _ in range(3):
+                    checkin(False, R1)
+        note("run", tool="Bash", step="touch", toolUseId="w1", denied=False, isError=False)
+        # echo: the proof's ask rule, asked in Claude Code's dialog, unless the person's rule allows it.
+        if preempted:
+            note("check", tool="Bash", step="rule", toolUseId="b1", approver="person", decision="allow", rule="Bash(echo:*)", origin=raised)
+        else:
+            note("check", tool="Bash", step="rule", toolUseId="b1", approver="person", decision="ask", rule=RULE if good else None, origin=raised)
+            update(R1, "ok-asked", okId="ok2", words=RULE_COMMAND, canHold=False)
+            now[0] += 3
+        note("run", tool="Bash", step="rule", toolUseId="b1", denied=False, isError=False)
+        if not preempted:
+            now[0] += 0.1
+            update(R1, "ok-answered-here", okId="ok2", allow=True)
+        # sleep: held (answered at once), or allowed with nobody asked; either way the first task is let go while it runs.
+        if preempted:
+            note("check", tool="Bash", step="sleep", toolUseId="s1", approver="person", decision="allow", rule="Bash(sleep:*)", origin=raised)
+        elif mode == "bad":
+            note("check", tool="Bash", step="sleep", toolUseId="s1", approver="person", decision="allow", rule=None, origin=raised)
+        else:
+            update(R1, "ok-asked", okId="ok4", words=f"sleep {SLEEP_FIRST}", canHold=True)
+            assert c.tool("unit.start.wait", requestId=R1, okId="ok4") == {"answer": "allow"}
+        assert script.phase == "busy-wait", script.phase
+        assert checkin(False, R1)["held"] is None
         answer = checkin(False, None)
         assert answer["offer"] == {"requestId": R2}, answer
         c.tool("unit.start.take", requestId=R2, sessionKey=key)
+        note("turn-complete", turnId="t1", reason="answer", isAborted=False)
         checkin(False, R2)
-        note("turn-start", turnId="t2", head=f"The flech-proof plugin sent a message: ... {R2} ...")
-        c.tool("unit.start.update", requestId=R2, sessionKey=key, event="turn-started")
-        c.tool("unit.start.update", requestId=R2, sessionKey=key, event="ok-asked", okId="ok3", words=f"sleep {SLEEP_WORK}", canHold=True)
-        assert c.tool("unit.start.wait", requestId=R2, okId="ok3") == {"answer": "allow"}
+        note("turn-start", turnId="t2", **frame(R2))
+        update(R2, "turn-started")
+        if not preempted:
+            update(R2, "ok-asked", okId="ok3", words=f"sleep {SLEEP_WORK}", canHold=True)
+            assert c.tool("unit.start.wait", requestId=R2, okId="ok3") == {"answer": "allow"}
         held = {}
-        for _ in range(4):
+        for _ in range(7):
             held = checkin(False, R2)["held"]  # type: ignore[assignment]
         assert held and held["stopAsked"] is True, held
-        if good:
+        if not mode == "bad":
             note("turn-complete", turnId="t2", reason="aborted", isAborted=True)
-        c.tool("unit.start.update", requestId=R2, sessionKey=key, event="stopped")
+        update(R2, "stopped")
         assert script.phase == "done"
         assert c.rpc("tools/call", {"name": "nope", "arguments": {}}).get("error"), "an unknown tool was answered"
         return script, verdicts(script, "terminal", hold, "https://flech.example/mcp", "y" if good else None)
@@ -698,18 +789,32 @@ def simulate(good: bool, hold: float) -> tuple[Script, dict[str, tuple[str, str]
 
 def self_test() -> None:
     hold = 180.0
-    _, good = simulate(True, hold)
+    _, good = simulate("good", hold)
     covered = [k for k, _ in LINES if not k.startswith("pane-") or k == "pane-terminal"]
     covered.remove("codex")
     wrong = {k: good[k] for k in covered if k != "oauth-app" and good[k][0] != "PASS"}
     if wrong or good["oauth-app"][0] != "NOT RUN":
         fail(f"--dry-run: a good simulated session did not pass: {wrong or good['oauth-app']}")
+    if "framed as from the plugin" not in good["submit-idle"][1]:
+        fail(f"--dry-run: the plugin's frame was not seen: {good['submit-idle']}")
     print(f"ok: a good simulated session passes all {len(covered) - 1} lines it covers, and unit.start.check missing on Flech is NOT RUN")
-    _, bad = simulate(False, hold)
+    _, bad = simulate("bad", hold)
     for key in ("hold", "pane-terminal", "ask-rule", "abort"):
         if bad[key][0] != "FAIL":
             fail(f"--dry-run: a bad simulated session gave {key} {bad[key]}")
     print("ok: a bad simulated session (no hold, no rule named, no aborted turn) fails those lines")
+    _, preempted = simulate("preempted", hold)
+    for key in ("hold", "pane-terminal", "ask-rule", "dialog-run"):
+        if preempted[key][0] != "NOT RUN" or "rule outside the proof" not in preempted[key][1] and "not asked" not in preempted[key][1]:
+            fail(f"--dry-run: a session whose own rules allow every command gave {key} {preempted[key]}")
+    for key in ("submit-idle", "submit-busy", "abort"):
+        if preempted[key][0] != "PASS":
+            fail(f"--dry-run: a session whose own rules allow every command gave {key} {preempted[key]}")
+    print("ok: a session whose own rules allow every command says NOT RUN, with the rule, for the steps they decided, and still hands over and stops")
+    _, other = simulate("origin", hold)
+    if other["hold"][0] != "FAIL" or "next.origin.plugin model" not in other["hold"][1]:
+        fail(f"--dry-run: the model's calls under another origin gave hold {other['hold']}")
+    print("ok: the model's calls under an origin other than 'engine' fail the hold, naming it")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -735,8 +840,10 @@ def main() -> None:
     server, port = serve(script)
     plugin, probe = write_plugins(folder, port, args.mcp_url, str(args.client_id))
     checkout = write_checkout(folder)
-    claude = ["claude", "--plugin-dir", str(plugin), "--plugin-dir", str(probe), "--settings", str(folder / "settings.json"),
-              "--permission-mode", "default"]
+    # Your own user settings stay out (their allow rules decided the proof's commands on 21 December): the throwaway
+    # checkout has no project or local settings, so only managed settings and the proof's --settings apply.
+    claude = ["claude", "--setting-sources", "project,local", "--plugin-dir", str(plugin), "--plugin-dir", str(probe),
+              "--settings", str(folder / "settings.json"), "--permission-mode", "default"]
     dirs = f"{plugin}{os.pathsep}{probe}"
     print(f"prove-mod: the proof's folder is {folder}")
     print(f"prove-mod: the stand-in Flech answers on http://127.0.0.1:{port}/mcp")

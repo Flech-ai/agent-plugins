@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.5.1
+
+- The Roadmap card shows an OK only when Claude Code really asks you. Before, every call the plugin, or another plugin, made to its own server showed there for a moment as an OK waiting for you, many times a minute while work ran.
+- An OK you answer in Claude Code's own dialog now leaves the card when the call runs, instead of being cleared early by those calls, which left Flech unsure you had answered.
+
 ## flech-beta 0.5.0
 
 - Start a Unit's work from its card on Flech's Roadmap and follow it there (Claude Code 2.1.287 or later). The plugin brings a mod, code that runs inside Claude Code: while a session is open in a checkout of your workspace's repository it checks in with Flech every 5 seconds, so the card's Start menu lists it. Pick it and the session takes the work, handed over as a message from the Flech plugin, never as if you had typed it. Your answers on the card reach the session the same way, and Stop ends the turn that is running.
