@@ -37,6 +37,13 @@ export const EVENTS = {
   okAsked: 'ok-asked',
   okAnsweredHere: 'ok-answered-here',
   answerHandedOver: 'answer-handed-over',
+  /**
+   * How an OK ended, one word, no words of the command: `card`, `pane` (a button in the pane, with `allow`), `stop`,
+   * `gone` (the request ended), `flech-refused` (the card could not be told); for an OK left to Claude Code, `dialog`
+   * (its call ran after Claude Code asked) or `moved-on` (the next call or turn came, the answer not known), with `why`
+   * it was left there. No timer of the mod's ends an OK; an engine that ends the hook closes the pane (`unload`).
+   */
+  okOutcome: 'ok-outcome',
   /** The engine refused the work's hand-over (a hook's or its own drop): the session took it and never got it. */
   handOverFailed: 'hand-over-failed',
   stopped: 'stopped',
@@ -57,6 +64,8 @@ export const TIMES = {
 
 /** The pane an OK is answered in on this machine. */
 export const PANE = 'flech-ok'
+/** The pane's title, and its first line: what it is, said plainly. */
+export const PANE_TITLE = 'Flech: your OK'
 /** Tools whose question only the person answers, which no hook may allow. */
 const PERSON_ONLY = new Set(['AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode'])
 /** The modes in which an ask is the person's prompt: auto mode asks its classifier, plan mode only tightens. */
@@ -79,7 +88,7 @@ type CheckInput = {
   op?: string
   approver?: string
 }
-type PaneValue = { by: 'card' | 'machine' | 'stop' | 'gone'; okId: string; allow?: boolean }
+type PaneValue = { by: 'card' | 'machine' | 'leave' | 'stop' | 'gone'; okId: string; allow?: boolean }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Reading Flech's answers: structuredContent, or the JSON of the last text block; nothing else is believed.
@@ -325,7 +334,7 @@ export type Io = {
 }
 
 export type CheckIo = {
-  open: (wait: boolean) => Promise<{ isPlaced: true; value?: unknown } | { isPlaced: false; reason: string }>
+  open: (wait: boolean) => Promise<{ isPlaced: true; value?: unknown; origin?: { kind: string } } | { isPlaced: false; reason: string }>
   close: () => Promise<unknown>
   mode: () => Promise<unknown>
   redact: (text: string) => Promise<string>
@@ -344,7 +353,7 @@ type Held = {
   /** Stop came before the work's turn started: end that turn as it starts. */
   endWhenItStarts: boolean
   /** The OK told to Flech with canHold false, cleared at the next sign that it was answered. */
-  unheldOk?: { okId: string; toolUseId?: string }
+  unheldOk?: { okId: string; toolUseId?: string; why: string }
 }
 type Hold = { okId: string; words: string; requestId: string; settled: boolean }
 type Elements = Record<'Box' | 'Text' | 'Button', (props: never) => RenderElement>
@@ -664,11 +673,30 @@ export function createStartMod() {
     }
   }
 
-  async function unheld(c: CheckIo, e: CheckInput, verdict: Verdict, ok?: { okId: string; words: string }): Promise<Verdict> {
+  /** Why an ask is left to Claude Code, one word: what decided it, or what the card could not do. */
+  function whyNot(e: CheckInput, verdict: Verdict, mode: string): string {
+    if (verdict.rule !== undefined) return 'rule'
+    if (verdict.hook !== undefined) return 'hook'
+    if (verdict.setting !== undefined) return 'setting'
+    if (verdict.plugin !== undefined) return 'plugin'
+    if (e.ceiling !== undefined || e.isCeilingUnread !== undefined || e.op !== undefined) return 'ceiling'
+    if (e.approver !== 'person') return 'approver'
+    if (PERSON_ONLY.has(e.tool)) return 'question'
+    if (hold !== undefined) return 'another-ok'
+    if (!HOLD_MODES.has(mode)) return 'mode'
+    return 'other'
+  }
+
+  function outcome(okId: string, how: string, fields: Record<string, unknown> = {}): void {
+    debug(`OK ${okId.slice(0, 8)}: ${how}${fields.why === undefined ? '' : ` (${String(fields.why)})`}`)
+    void update(EVENTS.okOutcome, { okId, how, ...fields })
+  }
+
+  async function unheld(c: CheckIo, e: CheckInput, verdict: Verdict, why: string, ok?: { okId: string; words: string }): Promise<Verdict> {
     // An ask the mod does not hold still waits for the person on this machine: the card says so.
     if (held !== undefined && !held.stopDone && verdict.decision === 'ask' && e.approver !== undefined && server !== undefined) {
       const okId = ok?.okId ?? randomId()
-      held.unheldOk = { okId, toolUseId: e.tool_use_id }
+      held.unheldOk = { okId, toolUseId: e.tool_use_id, why }
       await update(EVENTS.okAsked, { okId, words: ok?.words ?? (await okWords(c, e)).words, canHold: false })
     }
     return verdict
@@ -679,6 +707,7 @@ export function createStartMod() {
     if (held === undefined || ok === undefined) return
     held.unheldOk = undefined
     await update(EVENTS.okAnsweredHere, allow === undefined ? { okId: ok.okId } : { okId: ok.okId, allow })
+    outcome(ok.okId, allow === true ? 'dialog' : 'moved-on', { why: ok.why })
   }
 
   async function engineMode(c: CheckIo): Promise<string | undefined> {
@@ -694,10 +723,11 @@ export function createStartMod() {
   async function check(e: CheckInput, verdict: Verdict, c: CheckIo): Promise<Verdict> {
     if (held === undefined || held.stopDone || server === undefined || FLECH.modCalls.test(e.tool)) return verdict
     await clearUnheld()
-    if (!holdable(e, verdict) || hold !== undefined || !HOLD_MODES.has((await engineMode(c)) ?? '')) return unheld(c, e, verdict)
+    const mode = holdable(e, verdict) && hold === undefined ? ((await engineMode(c)) ?? '') : ''
+    if (!holdable(e, verdict) || hold !== undefined || !HOLD_MODES.has(mode)) return unheld(c, e, verdict, whyNot(e, verdict, mode))
     const said = await okWords(c, e)
     // Words the card cannot show whole are never held: Allow there would approve what the person could not read.
-    if (!said.fits) return unheld(c, e, verdict, { okId: randomId(), words: said.words })
+    if (!said.fits) return unheld(c, e, verdict, e.tool === 'Bash' ? 'words' : 'tool', { okId: randomId(), words: said.words })
 
     const current: Hold = { okId: randomId(), words: said.words, requestId: held.requestId, settled: false }
     hold = current
@@ -708,11 +738,12 @@ export function createStartMod() {
         debug(`the OK's pane is not drawn: ${shown.reason}`)
         hold = undefined
         await c.close().catch(() => undefined)
-        return unheld(c, e, verdict, current)
+        return unheld(c, e, verdict, 'not-drawn', current)
       }
       if (!(await update(EVENTS.okAsked, { okId: current.okId, words: current.words, canHold: true }))) {
         hold = undefined
         await c.close().catch(() => undefined)
+        outcome(current.okId, 'flech-refused')
         return verdict
       }
       // The hook waits inside this one call, which stops its clock, until a side answers and the pane closes.
@@ -722,19 +753,31 @@ export function createStartMod() {
       current.settled = true
       const value = closed.isPlaced && isObject(closed.value) ? (closed.value as PaneValue) : undefined
       if (value?.okId === current.okId && value.by === 'card') {
+        outcome(current.okId, 'card', { allow: value.allow === true })
         return value.allow === true ? { decision: 'allow' } : { decision: 'deny', reason: 'The person refused this from Flech.' }
       }
       if (value?.okId === current.okId && value.by === 'machine') {
         void update(EVENTS.okAnsweredHere, { okId: current.okId, allow: value.allow === true })
+        outcome(current.okId, 'pane', { allow: value.allow === true })
         return value.allow === true ? { decision: 'allow' } : { decision: 'deny', reason: 'The person refused this.' }
       }
       if (value?.okId === current.okId && value.by === 'stop') {
+        outcome(current.okId, 'stop')
         return { decision: 'deny', reason: 'The person asked in Flech to stop this work.' }
       }
-      // Closed with no answer (Escape, the close mark, an ended turn), or the OK no longer waits on the card:
-      // Claude Code's own prompt asks, and the card says to answer on the machine.
       hold = undefined
-      return value?.by === 'gone' ? verdict : unheld(c, e, verdict, current)
+      if (value?.okId === current.okId && value.by === 'leave') {
+        // The person chose "Leave it to Claude Code" (Enter as the pane opens does): its own prompt asks now.
+        return unheld(c, e, verdict, 'left', current)
+      }
+      if (value?.by === 'gone') {
+        outcome(current.okId, 'gone')
+        return verdict
+      }
+      // Closed with no answer: the person's Escape or close mark (`person`), or the engine's (`unload`: an ended turn, a
+      // reload, a drawing that failed). Claude Code's own prompt asks, and the card says to answer on the machine.
+      const kind = closed.isPlaced ? closed.origin?.kind : undefined
+      return unheld(c, e, verdict, kind === 'person' ? 'person-closed' : kind === 'unload' ? 'unload' : 'closed', current)
     } finally {
       if (hold === current) hold = undefined
     }
@@ -812,17 +855,23 @@ export function createStartMod() {
       return el(Box, { flexDirection: 'column' }, el(Text, { dimColor: true }, 'Nothing waits for your OK.'))
     }
     const answer = (allow: boolean) => () => settle({ by: 'machine', okId: current.okId, allow }, close)
+    const leave = () => settle({ by: 'leave', okId: current.okId }, close)
+    // Consent first: no key approves by itself. There are no hotkeys, and the focus the pane takes starts on "Leave it to
+    // Claude Code", so Enter as it opens hands the OK to Claude Code's own prompt; Allow needs a move to it, then Enter or
+    // a click. Escape leaves it to Claude Code too.
     return el(
       Box,
       { flexDirection: 'column' },
-      el(Text, { bold: true }, 'Your agent asks for your OK'),
-      el(Text, null, current.words),
-      el(Text, { dimColor: true }, 'Work started from Flech. Answer here or on its card in Flech: the first answer counts. Escape leaves it to Claude Code.'),
+      el(Text, { bold: true }, PANE_TITLE),
+      el(Text, null, 'Your agent asks for your OK to run:'),
+      el(Text, { bold: true }, current.words),
+      el(Text, { dimColor: true }, 'Work you started from Flech. Answer here or on its card in Flech: the first answer counts.'),
       el(
         Box,
         { flexDirection: 'row', columnGap: 2 },
-        el(Button, { key: 'allow', label: 'Allow', variant: 'primary', hotkey: 'y', onPress: answer(true) }),
-        el(Button, { key: 'deny', label: 'Deny', hotkey: 'n', onPress: answer(false) }),
+        el(Button, { key: 'leave', label: 'Leave it to Claude Code', autoFocus: true, onPress: leave }),
+        el(Button, { key: 'deny', label: 'Deny', onPress: answer(false) }),
+        el(Button, { key: 'allow', label: 'Allow', onPress: answer(true) }),
       ),
     )
   }
@@ -845,7 +894,6 @@ export function createStartMod() {
   }
 }
 
-const PANE_TITLE = 'Flech: your OK'
 
 export const register: Register = on => {
   const mod = createStartMod()

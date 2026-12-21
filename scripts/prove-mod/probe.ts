@@ -25,6 +25,9 @@ const STEPS: [RegExp, string][] = [
   [/^echo flech-proof-rule$/, 'rule'],
   [/^sleep \d+$/, 'sleep'],
 ]
+/** The mod's pane and the plugin that draws it, as the mod names them. */
+const PANE = 'flech-ok'
+const MOD = 'flech-proof'
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 
 function stepOf(input: unknown): string | null {
@@ -157,6 +160,34 @@ export const register: Register = on => {
     // At tool.run a built-in tool's arguments sit on the event itself (`e.command`), at tool.check under `input`.
     void note?.('run', { tool: e.tool, step: stepOf(e), origin: next.origin?.plugin ?? null, toolUseId: e.tool_use_id, denied: ran.deny !== undefined, isError: ran.isError === true })
     return ran
+  }).catch(($, e, next) => next(e))
+
+  // The mod's pane, seen from outside it: whether it was placed, and how it closed (who closed it, and the mod's own
+  // `by`: card, machine, stop, gone). Heard only if the engine runs this plugin's hooks on the mod's $.ui.open.
+  on('ui.open', { id: PANE }, async ($, e, next) => {
+    const answered = await next(e)
+    const opened = answered.value
+    if (opened === undefined) {
+      void note?.('pane-open', { wait: e.wait === true, refused: true })
+      return answered
+    }
+    const value = opened.isPlaced && typeof opened.value === 'object' && opened.value !== null ? (opened.value as { by?: unknown; allow?: unknown }) : undefined
+    void note?.('pane-open', {
+      wait: e.wait === true,
+      isPlaced: opened.isPlaced,
+      notPlaced: opened.isPlaced ? null : /column/.test(opened.reason) ? 'narrow' : 'other',
+      closedBy: opened.isPlaced ? (opened.origin?.kind ?? null) : null,
+      by: typeof value?.by === 'string' ? value.by : null,
+      allow: typeof value?.allow === 'boolean' ? value.allow : null,
+    })
+    return answered
+  }).catch(($, e, next) => next(e))
+
+  // A press on the pane's Allow or Deny (a click, its hotkey or a key the focused pane took: the engine does not say which).
+  on('ui.press', { plugin: MOD }, async ($, e, next) => {
+    const pressed = await next(e)
+    if (e.requestId === PANE) void note?.('pane-press', { element: e.element, surface: e.surface })
+    return pressed
   }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {

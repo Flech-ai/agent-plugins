@@ -207,7 +207,14 @@ function standInEngine(flech, options = {}) {
     const waiting = engine.waitingPane
     engine.waitingPane = undefined
     check(waiting !== undefined, 'no pane was waiting')
-    waiting({ isPlaced: true, origin: 'person' })
+    waiting({ isPlaced: true, origin: { kind: 'person' } })
+  }
+  /** The engine closes the pane itself (an ended turn, a reload, a drawing that failed): no value. */
+  engine.engineCloses = () => {
+    const waiting = engine.waitingPane
+    engine.waitingPane = undefined
+    check(waiting !== undefined, 'no pane was waiting')
+    waiting({ isPlaced: true, origin: { kind: 'unload' } })
   }
   return engine
 }
@@ -798,6 +805,165 @@ await test('a one-line command of exactly 200 characters is held, and shown whol
 await test('an OK Flech refuses anyway is left to Claude Code', async () => {
   const { s, verdict } = await okOf('npm test', t => (t.flech.failUpdates = true))
   check((await verdict) === ask && s.engine.waitingPane === undefined, 'an OK Flech refused was held')
+})
+
+/** The pane as drawn: its buttons in drawn order, its words, and a terminal's focus ring and keys over it. */
+function paneOf(s) {
+  const tree = s.find('ui.render').hook(s.engine.$, { component: 'Pane', requestId: mod.PANE, surface: 'terminal' })
+  const buttons = []
+  const words = []
+  const walk = node => {
+    if (typeof node === 'string') words.push(node)
+    if (node && typeof node === 'object') {
+      if (typeof node.props?.onPress === 'function') buttons.push(node.props)
+      ;(node.children ?? []).forEach(walk)
+    }
+  }
+  walk(tree)
+  // The ring starts on the first autoFocus button, or on nothing; Enter presses what it is on; a key presses its hotkey.
+  let at = buttons.findIndex(b => b.autoFocus === true)
+  return {
+    buttons,
+    text: words.join(' '),
+    enter: () => (at >= 0 ? buttons[at].onPress({}) : undefined),
+    move: steps => (at = Math.max(0, Math.min(buttons.length - 1, at + steps))),
+    key: k => buttons.filter(b => b.hotkey === k).forEach(b => b.onPress({})),
+  }
+}
+
+await test('the pane gives an OK only by choosing Allow on purpose: no hotkeys, focus on Leave it to Claude Code', async () => {
+  const s = await working()
+  const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+  await settle()
+  const pane = paneOf(s)
+  check(JSON.stringify(pane.buttons.map(b => [b.key, b.label])) === JSON.stringify([['leave', 'Leave it to Claude Code'], ['deny', 'Deny'], ['allow', 'Allow']]), JSON.stringify(pane.buttons.map(b => b.key)))
+  check(pane.buttons.every(b => b.hotkey === undefined), 'a button has a hotkey')
+  check(pane.buttons.filter(b => b.autoFocus === true).map(b => b.key).join() === 'leave', 'the focus does not start on Leave it to Claude Code')
+  check(pane.buttons.every(b => b.variant === undefined), 'a button is drawn as the one to press')
+  check(pane.text.includes(mod.PANE_TITLE) && pane.text.includes('deploy --token [redacted]'), `the pane does not say what it is: ${pane.text}`)
+  // y and n, as a reflex on Claude Code's own prompt might type them, press nothing.
+  for (const k of ['y', 'n', '1', '2']) pane.key(k)
+  await settle()
+  check(s.engine.waitingPane !== undefined && s.flech.updates().every(u => u.event !== 'ok-answered-here'), 'a key answered the pane')
+  // Enter as it opens: left to Claude Code's own prompt, never allowed.
+  pane.enter()
+  const decided = await v
+  check(decided === ask, `Enter on open gave ${JSON.stringify(decided)}`)
+  await settle()
+  const asked = s.flech.updates().filter(u => u.event === 'ok-asked')
+  check(asked.length === 2 && asked[1].canHold === false && asked[1].okId === asked[0].okId, 'the card was not told to answer on the machine')
+  check(s.flech.updates().every(u => u.event !== 'ok-answered-here'), 'Enter on open answered the OK')
+  await s.fire('tool.run', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'x' }, async () => ({ result: {} }))
+  await settle()
+  const ended = s.flech.updates().filter(u => u.event === 'ok-outcome')
+  check(ended.length === 1 && ended[0].how === 'dialog' && ended[0].why === 'left', JSON.stringify(ended))
+})
+
+await test('Allow in the pane only after moving to it; one move and Enter is Deny', async () => {
+  for (const [steps, want] of [[2, 'allow'], [1, 'deny']]) {
+    const s = await working()
+    const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await settle()
+    const pane = paneOf(s)
+    pane.move(steps)
+    pane.enter()
+    const decided = await v
+    check(decided.decision === want, `${steps} moves: ${JSON.stringify(decided)}`)
+    await settle()
+    const here = s.flech.updates().filter(u => u.event === 'ok-answered-here')
+    check(here.length === 1 && here[0].allow === (want === 'allow'), JSON.stringify(here))
+  }
+})
+
+await test('every OK says how it ended, in one word and with no words of the command', async () => {
+  const ended = s => s.flech.updates().filter(u => u.event === 'ok-outcome')
+  const asked = s => s.flech.updates().find(u => u.event === 'ok-asked')
+  const endTurn = s => s.fire('turn.complete', { reason: 'answer', turnId: MAIN_TURN, isAborted: false, durationMs: 5 })
+  const runIt = (s, id = 'toolu_1') => s.fire('tool.run', { tool: 'Bash', tool_use_id: id, command: 'x' }, async () => ({ result: {} }))
+  const cases = []
+  // The card answers first.
+  {
+    const s = await working()
+    const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await settle()
+    s.flech.answerCard('allow')
+    await v
+    await settle()
+    cases.push(['card', s, { how: 'card', allow: true }])
+  }
+  // A button in the pane: what the owner's second run on 2.1.353 recorded (allow 17.5 s in, then the run).
+  {
+    const s = await working()
+    const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await settle()
+    s.engine.$.ui.close({ id: mod.PANE, value: { by: 'machine', okId: asked(s).okId, allow: true } })
+    check((await v).decision === 'allow', 'not allowed')
+    await settle()
+    cases.push(['pane', s, { how: 'pane', allow: true }])
+  }
+  // Escape, then Claude Code's own dialog and the call ran.
+  {
+    const s = await working()
+    const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await settle()
+    s.engine.personCloses()
+    await v
+    await runIt(s)
+    await settle()
+    cases.push(['escape', s, { how: 'dialog', why: 'person-closed' }])
+  }
+  // The engine closed the pane (the turn ended), so the answer is not known.
+  {
+    const s = await working()
+    const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await settle()
+    s.engine.engineCloses()
+    await v
+    await endTurn(s)
+    await settle()
+    cases.push(['unload', s, { how: 'moved-on', why: 'unload' }])
+  }
+  // A pane that cannot be drawn.
+  {
+    const s = await working({ placed: false })
+    await s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await runIt(s)
+    await settle()
+    cases.push(['not drawn', s, { how: 'dialog', why: 'not-drawn' }])
+  }
+  // Left to Claude Code from the start: an ask rule, a file change, a long command, auto mode.
+  for (const [what, input, verdict, options, why] of [
+    ['rule', okInput(), { decision: 'ask', rule: 'Bash(deploy:*)' }, {}, 'rule'],
+    ['file', okInput({ tool: 'Edit', input: { file_path: '/home/someone/work/shop/a.ts' } }), ask, {}, 'tool'],
+    ['words', okInput({ input: { command: `deploy ${'x'.repeat(300)}` } }), ask, {}, 'words'],
+    ['mode', okInput(), ask, { mode: 'auto' }, 'mode'],
+  ]) {
+    const s = await working(options)
+    await s.find('tool.check').hook(s.engine.$, input, async () => verdict)
+    await runIt(s)
+    await settle()
+    cases.push([what, s, { how: 'dialog', why }])
+  }
+  // Stop while it waits.
+  {
+    const s = await working()
+    const v = s.find('tool.check').hook(s.engine.$, okInput(), async () => ask)
+    await settle()
+    s.flech.check = () => ({ offer: null, held: { requestId: REQUEST, stopAsked: true } })
+    await s.tick()
+    await v
+    await settle()
+    cases.push(['stop', s, { how: 'stop' }])
+  }
+  for (const [what, s, want] of cases) {
+    const got = ended(s)
+    check(got.length === 1, `${what}: ${got.length} outcomes`)
+    for (const [key, value] of Object.entries(want)) check(got[0][key] === value, `${what}: ${key} ${JSON.stringify(got[0])}`)
+    check(got[0].okId === asked(s).okId, `${what}: another OK's id`)
+    const words = JSON.stringify(got[0])
+    check(!words.includes('deploy') && !words.includes('a.ts') && !words.includes(SECRET), `${what}: words of the command in ${words}`)
+    check(Object.keys(got[0]).every(k => ['requestId', 'sessionKey', 'event', 'okId', 'how', 'allow', 'why'].includes(k)), `${what}: fields ${words}`)
+  }
 })
 
 await test('a failing hook falls back to the engine\'s verdict', async () => {

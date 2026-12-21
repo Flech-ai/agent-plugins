@@ -218,12 +218,13 @@ class Script:
         self.record("update", **args)
         if event == "ok-asked" and args.get("okId") not in self.oks:
             ok = {"okId": args.get("okId"), "canHold": args.get("canHold") is True, "words": args.get("words"), "request": request, "at": self.clock()}
+            ok["wasHeld"] = ok["canHold"]  # a later re-ask with canHold false (the pane closed unanswered) keeps this
             self.oks[ok["okId"]] = ok
             if ok["canHold"]:
-                first = request == R1 and not any(o["canHold"] and o["request"] == R1 and o is not ok for o in self.oks.values())
+                first = request == R1 and not any(o.get("wasHeld") and o["request"] == R1 and o is not ok for o in self.oks.values())
                 ok["answer_at"] = self.clock() + (self.hold if first else 3.0)
                 if first:
-                    self.say(f"Flech proof 3/5: an OK waits in the pane 'Flech: your OK'. Leave it open: the stand-in answers it in {int(self.hold)} s.")
+                    self.say(f"Flech proof 3/5: an OK waits in the pane 'Flech: your OK'. Choose nothing in it: the stand-in answers it in {int(self.hold)} s.")
             else:
                 if RULE_COMMAND in str(args.get("words")):
                     self.rule_ok = ok["okId"]
@@ -450,7 +451,7 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
     runs = note("run")
     checks = note("check")
     by_step = lambda step: [n for n in checks if n.get("step") == step]  # noqa: E731
-    held = [o for o in s.oks.values() if o["request"] == R1 and o["canHold"]]
+    held = [o for o in s.oks.values() if o["request"] == R1 and o.get("wasHeld", o["canHold"])]
     touch = by_step("touch")
     pane = f"pane-{surface}"
     # The mod holds only a call whose next.origin.plugin is "engine" (the declarations' word for the engine's own
@@ -475,18 +476,42 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
     else:
         ok = held[0]
         here = s.of("update", event="ok-answered-here", okId=ok["okId"])
+        ended = s.of("update", event="ok-outcome", okId=ok["okId"])
+        how, why = (ended[0].get("how"), ended[0].get("why")) if ended else (None, None)
+        seen = [n for n in note("pane-open") if n.get("wait")]
+        pressed = [n.get("element") for n in note("pane-press")]
         after = [r for r in runs if "answered" in ok and r["t"] >= ok["answered"] and not r.get("denied") and r.get("step") in ("touch", "sleep")]
-        if "answered" not in ok:
-            out["hold"] = out[pane] = ("FAIL", "the card never answered: the hold ended before it did")
-        elif here:
-            out["hold"] = out[pane] = ("FAIL", "answered in the pane before the card; leave the pane open next time")
+        # When the pane closed: a close with no answer re-asks the card (canHold false) at once; an answer is told at once.
+        reasked = [u for u in s.of("update", event="ok-asked", okId=ok["okId"]) if u.get("canHold") is False]
+        took = (reasked[0]["t"] if reasked else here[0]["t"] if here else ended[0]["t"] if ended else ok["at"]) - ok["at"]
+        if how == "pane" or (how is None and here and here[0].get("allow") is not None):
+            # The pane was drawn and took an answer: a click, its hotkey or a key it held the focus for.
+            said = "Allow" if (ended[0] if ended else here[0]).get("allow") else "Deny"
+            seen_by = f"; the probe saw the press ({', '.join(map(str, pressed))})" if pressed else ""
+            why_not = f"answered in the pane ({said}) {took:.1f} s in, before the card's {int(hold)} s{seen_by}; leave the pane alone next time"
+            out["hold"] = ("NOT RUN", why_not)
+            out[pane] = ("NOT RUN", f"drawn and answered in the pane ({said}), so the card never answered first")
+        elif why == "left":
+            out["hold"] = out[pane] = ("NOT RUN", f"Leave it to Claude Code was chosen in the pane {took:.1f} s in (Enter as it opens does that), so Claude Code asked")
+        elif why in ("person-closed", "closed"):
+            out["hold"] = out[pane] = ("NOT RUN", f"the pane was closed without an answer {took:.1f} s in (Escape or its close mark), so Claude Code asked")
+        elif why == "unload":
+            out["hold"] = out[pane] = ("FAIL", f"the engine closed the pane {took:.1f} s in (an ended turn, a reload, or its drawing failed)")
+        elif how in ("stop", "gone", "flech-refused"):
+            out["hold"] = out[pane] = ("FAIL", f"the hold ended as `{how}` {took:.1f} s in, before the card answered")
+        elif "answered" not in ok:
+            out["hold"] = out[pane] = ("FAIL", f"the card never answered, and the mod said no more{' (no ok-outcome: an older mod)' if not ended else ''}")
+        elif how == "card" and seen and seen[-1].get("by") not in (None, "card"):
+            out["hold"] = out[pane] = ("FAIL", f"the mod says the card answered, the pane says {seen[-1].get('by')}")
         elif not after:
             out["hold"] = out[pane] = ("FAIL", "the card allowed it and the call never ran")
         else:
             lasted = ok["answered"] - ok["at"]
             out["hold"] = ("PASS", f"`{ok['words']}` held {lasted:.0f} s, then it ran") if lasted >= hold - 1 else ("FAIL", f"held only {lasted:.0f} s")
             if looked == "n":
-                out[pane] = ("FAIL", "the call ran after the card's answer, but you did not see the pane close by itself")
+                out[pane] = ("FAIL", "the calls show it drawn and closed by the card's answer, but you did not see it")
+            elif looked == "a":
+                out[pane] = ("FAIL", "you say you answered the pane, but the mod says the card did")
             else:
                 out[pane] = ("PASS", "drawn, then closed by the card's answer" + ("" if looked == "y" else " (by the calls; not looked at)"))
     if odd:
@@ -520,10 +545,13 @@ def verdicts(script: Script, surface: str, hold: float, mcp_url: str, looked: st
             ids = {n.get("toolUseId") for n in rule}
             ran = [r for r in runs if (r.get("toolUseId") in ids or r.get("step") == "rule") and r["t"] >= ok["at"] and not r.get("denied")]
             here = s.of("update", event="ok-answered-here", okId=ok["okId"])
+            # The mod clears the card as tool.run starts the call; the probe notes the run when it has finished, so the
+            # allow comes first, by the call's own time. Only an allow that came before the person was asked is wrong.
+            allowed = [h for h in here if h.get("allow") is True and h["t"] >= ok["at"]]
             if not ran:
                 out["dialog-run"] = ("NOT RUN", "the call was not allowed in the dialog")
-            elif any(h.get("allow") is True and h["t"] >= ran[0]["t"] for h in here):
-                out["dialog-run"] = ("PASS", "it ran after your Yes, and the mod cleared the card with allow")
+            elif allowed:
+                out["dialog-run"] = ("PASS", f"it ran after your Yes, and the mod cleared the card with allow as it started ({ran[0]['t'] - allowed[0]['t']:.1f} s before it finished)")
             elif here:
                 out["dialog-run"] = ("FAIL", f"the mod cleared the card {ran[0]['t'] - here[0]['t']:.1f} s before the call ran, without allow")
             else:
@@ -680,7 +708,7 @@ class Client:
 def simulate(mode: str, hold: float) -> tuple[Script, dict[str, tuple[str, str]]]:
     """One terminal run through the stand-in: `good`, `bad` (nothing held, no rule named, no aborted turn) or `preempted`
     (the person's own rules allow every command, as on 21 December). The probe's and the mod's calls are made by hand."""
-    good, preempted = mode in ("good", "origin"), mode == "preempted"
+    good, preempted = mode in ("good", "origin", "pane", "left"), mode == "preempted"
     raised = "model" if mode == "origin" else "engine"
     now = [1000.0]
     script = Script("terminal", hold, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
@@ -736,8 +764,24 @@ def simulate(mode: str, hold: float) -> tuple[Script, dict[str, tuple[str, str]]
         else:
             note("check", tool="Bash", step="touch", toolUseId="w1", approver="person", decision="ask", rule=None, origin=raised)
             update(R1, "ok-asked", okId="ok1", words="touch proof-ok.txt", canHold=good)
-            if good:
+            if mode == "left":
+                # Enter as the pane opens: Leave it to Claude Code; the card is told at once, the outcome when the call runs.
+                now[0] += 4.0
+                update(R1, "ok-asked", okId="ok1", words="touch proof-ok.txt", canHold=False)
+                now[0] += 6.0
+                update(R1, "ok-answered-here", okId="ok1", allow=True)
+                update(R1, "ok-outcome", okId="ok1", how="dialog", why="left")
+            elif mode == "pane":
+                # The owner's second run (2.1.353): the pane took an answer 17.5 s in, before the card's.
+                now[0] += 17.5
+                note("pane-press", element="allow", surface="terminal")
+                update(R1, "ok-answered-here", okId="ok1", allow=True)
+                update(R1, "ok-outcome", okId="ok1", how="pane", allow=True)
+                note("pane-open", wait=True, isPlaced=True, closedBy="plugin", by="machine", allow=True)
+            elif good:
                 held_until_answered(R1, "ok1")
+                update(R1, "ok-outcome", okId="ok1", how="card", allow=True)
+                note("pane-open", wait=True, isPlaced=True, closedBy="plugin", by="card", allow=True)
             else:
                 for _ in range(3):
                     checkin(False, R1)
@@ -749,10 +793,12 @@ def simulate(mode: str, hold: float) -> tuple[Script, dict[str, tuple[str, str]]
             note("check", tool="Bash", step="rule", toolUseId="b1", approver="person", decision="ask", rule=RULE if good else None, origin=raised)
             update(R1, "ok-asked", okId="ok2", words=RULE_COMMAND, canHold=False)
             now[0] += 3
-        note("run", tool="Bash", step="rule", toolUseId="b1", denied=False, isError=False)
         if not preempted:
-            now[0] += 0.1
+            # As on 2.1.353: the mod clears the card as the call starts, the probe notes the run once it has finished.
             update(R1, "ok-answered-here", okId="ok2", allow=True)
+            update(R1, "ok-outcome", okId="ok2", how="dialog", why="rule")
+            now[0] += 0.1
+        note("run", tool="Bash", step="rule", toolUseId="b1", denied=False, isError=False)
         # sleep: held (answered at once), or allowed with nobody asked; either way the first task is let go while it runs.
         if preempted:
             note("check", tool="Bash", step="sleep", toolUseId="s1", approver="person", decision="allow", rule="Bash(sleep:*)", origin=raised)
@@ -811,6 +857,16 @@ def self_test() -> None:
         if preempted[key][0] != "PASS":
             fail(f"--dry-run: a session whose own rules allow every command gave {key} {preempted[key]}")
     print("ok: a session whose own rules allow every command says NOT RUN, with the rule, for the steps they decided, and still hands over and stops")
+    _, pane = simulate("pane", hold)
+    if pane["hold"][0] != "NOT RUN" or "answered in the pane (Allow) 17.5 s in" not in pane["hold"][1] or pane["pane-terminal"][0] != "NOT RUN":
+        fail(f"--dry-run: a pane answered by the person gave hold {pane['hold']}, pane {pane['pane-terminal']}")
+    if pane["dialog-run"][0] != "PASS":
+        fail(f"--dry-run: an allow sent as the call started gave dialog-run {pane['dialog-run']}")
+    print("ok: an OK answered in the pane says so (NOT RUN, with the answer and when), and an allow sent as the call starts passes")
+    _, left = simulate("left", hold)
+    if left["hold"][0] != "NOT RUN" or "Leave it to Claude Code was chosen in the pane 4.0 s in" not in left["hold"][1]:
+        fail(f"--dry-run: Leave it to Claude Code chosen in the pane gave hold {left['hold']}")
+    print("ok: Leave it to Claude Code chosen in the pane says so, NOT RUN, with when")
     _, other = simulate("origin", hold)
     if other["hold"][0] != "FAIL" or "next.origin.plugin model" not in other["hold"][1]:
         fail(f"--dry-run: the model's calls under another origin gave hold {other['hold']}")
@@ -876,6 +932,9 @@ def main() -> None:
             print(f"prove-mod: this terminal is {columns} columns wide; Claude Code draws a pane it was not asked for from 144.")
             input("Widen it, then press Enter (or press Enter to go on as it is). ")
         print("prove-mod: Claude Code starts now. Follow the steps on its status line; when it says done, type /exit.")
+        print(f"prove-mod: when a pane titled 'Flech: your OK' opens, leave it alone: the stand-in answers it after {int(hold)} s, as the")
+        print("  card would. Choose nothing in it: no single key approves, but Enter there leaves it to Claude Code, and then the hold")
+        print("  line reads NOT RUN.")
         print(f"prove-mod: the OAuth line needs {OAUTH} signed in: when asked, type /mcp, choose plugin:{PROBE}:{OAUTH} and sign in.")
         subprocess.run(claude, cwd=checkout)
     else:
@@ -890,7 +949,7 @@ def main() -> None:
         input()
     looked = None
     if script.oks:
-        answer = input("Did you see the pane 'Flech: your OK' and see it close by itself when the stand-in answered? [y/n, Enter to skip] ")
+        answer = input("The pane 'Flech: your OK': did it close by itself (y), did you answer it (a), or did you not see it (n)? [y/a/n, Enter to skip] ")
         looked = answer.strip().lower()[:1] or None
     server.shutdown()
     results = verdicts(script, args.surface, hold, args.mcp_url, looked)

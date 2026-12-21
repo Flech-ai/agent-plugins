@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.5.3
+
+- An OK in the pane is given only by choosing Allow on purpose; no single key approves. The pane opens on "Leave it to Claude Code", so Enter there hands the OK to Claude Code's own prompt.
+- The plugin now also tells Flech how each OK ended: answered on the card, in the pane, or in Claude Code's own dialog, closed without an answer, or closed by Claude Code. It is one word, with nothing of the command, and helps tell why an OK did not reach the card.
+
 ## flech-beta 0.5.2
 
 - Your agent records as it works, not afterwards: before it changes a Unit it asks Flech what relies on it; a choice it makes itself (a default, a limit, a trade-off) is written as a Decision for you to confirm, with the options it turned down; a question it puts to you carries its recommendation and the trade-off; its report names every check it ran and how it went; a lesson worth keeping is proposed to your team; and finished work is proposed for you to accept.

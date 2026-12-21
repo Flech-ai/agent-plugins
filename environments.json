@@ -7,7 +7,7 @@
       "plugin": "flech-beta",
       "server": "flech-beta",
       "label": "Flech (beta)",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "url": "https://api.dev.flech.ai/mcp",
       "clientId": "403743761089220115"
     },
