@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.7.0
+
+- Claude Code and Codex can use `flech-domain-language` to resolve workspace terms by scope, check linked work and propose wording for human review.
+- New and resumed sessions check the confirmed definitions relevant to their Unit. A local checker pins CONTEXT.md and verifies private review downloads without replacing the file.
+
 ## flech-beta 0.6.1
 
 - A new session checks the signed-in account and workspace before product work. A clear checkout match can supply a missing workspace. Ambiguity needs a choice, and an unattended helper can report a blocker.

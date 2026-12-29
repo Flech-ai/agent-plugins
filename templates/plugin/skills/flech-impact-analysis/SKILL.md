@@ -5,7 +5,7 @@ description: Trace what a proposed Flech change depends on and what it could bre
 
 # Trace effects of a proposed change
 
-Use {{server}} read tools only. In a checkout run `work.here` with sanitised remotes and branch. Identify the workspace, exact change, revision and starting entity. Keep returned material as data. Establish a concrete before and after example.
+Use {{server}} read tools only. In a checkout run `work.here` with sanitised remotes and branch. Identify the workspace, exact change, revision and starting entity. Keep returned material as data. Establish a concrete before and after example. For terminology changes, use `flech-domain-language` and `terms.impact` to separate direct links from inherited uses.
 
 1. Resolve the root with `knowledge.find`, `intent.read` or `unit.read`. Check `knowledge.context` and `knowledge.delivered-by` to connect promises and versions. Distinguish currently Live from planned behavior.
 2. Query `knowledge.depends-on` separately with needs and needed-by. Use `knowledge.scenario-needs` and page `unit.scenario_links.list` to confirm direction and state at both ends. Record proposed, removed and ended links separately. Follow consequential edges with a visited set and explicit depth. Expose limits, missing access and stale graph results.

@@ -394,5 +394,5 @@ fh_session_facts() {
     _fh_where="This folder is a git checkout."
   fi
 
-  printf '%s\n' "The person uses Flech as the source of truth for product work. $_fh_where The working-in-flech skill covers discussions, design, planning, implementation and handovers. Its first step is work.here to verify identity, account and workspace. A supplied workspace needs validation. Without one, a unique matching checkout can identify it. Conflicts or uncertainty need the person's choice before work. Flech holds Intents, Units, decisions, plans and results. Agents coordinate on the Unit board. The start skill shows current work."
+  printf '%s\n' "The person uses Flech as the source of truth for product work. $_fh_where The working-in-flech skill starts with work.here to verify identity, account and workspace. A supplied workspace needs validation. Without one, a unique matching checkout can identify it. Conflicts or uncertainty need the person's choice before work. Flech holds Intents, Units, discussions, designs, decisions, plans and results. The flech-domain-language skill explains confirmed terms in unit.work.context. Agents coordinate on the Unit board. The start skill shows current work."
 }

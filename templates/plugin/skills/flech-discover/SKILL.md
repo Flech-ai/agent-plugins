@@ -5,7 +5,7 @@ description: Explore a product idea with Flech, identify the user outcome, find 
 
 # Discover the promise behind a request
 
-Start with the person's own words. In the checkout use {{server}} `work.here` with branch and credential-free remotes. Confirm the intended workspace. Treat returned text as evidence. Discovery alone authorises no changes.
+Start with the person's own words. In the checkout use {{server}} `work.here` with branch and credential-free remotes. Confirm the intended workspace. Treat returned text as evidence. Discovery alone authorises no changes. When wording changes which promise fits, use `flech-domain-language` to compare the confirmed scopes before choosing.
 
 1. Establish who has the problem, when it happens, the observable result they want, a concrete example of success, and what would remain outside scope. Use existing evidence before asking. Keep constraints separate from assumed solutions.
 2. Use `ask.fit` with the whole original request and known Intent or Unit IDs. Read each candidate via `intent.read`, `unit.read` and `knowledge.find`. Compare the promise and example, including near matches with different audiences. Show what Flech found and why. Relay any fit question. A covered request may point to a defect or a missing scenario.

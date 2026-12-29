@@ -25,6 +25,7 @@ Read the relevant Intent, existing decisions, lessons, design, tasks, dependenci
 
 Select the skill for the current outcome. Read its instructions and move to another only within the requested scope.
 
+- Workspace terminology, ambiguous wording or a local CONTEXT.md review → `flech-domain-language`. Use the confirmed terms linked to the current Unit in `unit.work.context`. Resolve missing definitions with `terms.read` and check scope before adopting an alias. Surface any conflict with the agreed Git glossary.
 - Status or return to an interrupted attempt → `start` or `flech-resume`.
 - New idea or scope → `flech-discover`, then `flech-shape` when the promise is agreed.
 - Assess a change → `flech-impact-analysis`. For a design or task breakdown use `flech-design` or `flech-plan`.

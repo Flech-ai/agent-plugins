@@ -15,7 +15,7 @@ CHECKER = SKILLS / "flech-reconcile/scripts/check_coverage.py"
 WORKFLOWS = set("""
 reconcile audit-workspace resolve-drift review-decisions resolve-questions
 capture-learning verify-delivery triage-bug discover shape design impact-analysis
-plan build-unit review-unit resume
+plan build-unit review-unit resume domain-language
 """.split())
 
 

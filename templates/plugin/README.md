@@ -49,6 +49,7 @@ Ask in ordinary language or select a skill. For example, use `/{{plugin}}:flech-
 
 | Skill | When to use it |
 | --- | --- |
+| `flech-domain-language` | Check a confirmed meaning, see its uses, propose a correction or compare CONTEXT.md privately |
 | `flech-reconcile` | Compare Flech with a pinned revision across owners |
 | `flech-audit-workspace` | Audit workspace completeness without writes |
 | `flech-resolve-drift` | Investigate drift and propose a remedy |
@@ -65,6 +66,8 @@ Ask in ordinary language or select a skill. For example, use `/{{plugin}}:flech-
 | `flech-build-unit` | Coordinate authorised Unit work |
 | `flech-review-unit` | Review evidence against a Unit |
 | `flech-resume` | Resume a specific attempt safely |
+
+For wording, try “What does Subject mean for this Unit, and where would a change matter?” The agent checks the scope and confirmed revision. Proposed wording waits for review under Knowledge → Ontology → Domain language. A [private CONTEXT.md comparison](skills/flech-domain-language/references/preview.md) leaves the repository and workspace unchanged.
 
 For a read-only check, ask “Audit outstanding work across all owners in this workspace.” For a comparison, ask “Reconcile all owners against origin/main. Keep a private checklist and show me proposals before writing.” Reconciliation can use a local Python 3 helper to compare two inventories. It reads only the files you provide. Neither workflow starts a build.
 
