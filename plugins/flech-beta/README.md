@@ -37,6 +37,33 @@ Nothing needs pasting into `CLAUDE.md` or `AGENTS.md`. When a session starts in 
 
 It tells you what is in work here and offers the next step. It writes `AGENTS.md` or `CLAUDE.md` only when you say yes.
 
+## Workflow skills
+
+Ask in ordinary language or select a skill. For example, use `/flech-beta:flech-reconcile` in Claude Code or select `flech-reconcile` from the Codex skills menu. Include your workspace and revision if they are ambiguous. The existing `start` and `working-in-flech` names still work.
+
+| Skill | When to use it |
+| --- | --- |
+| `flech-reconcile` | Compare Flech with a pinned revision across owners |
+| `flech-audit-workspace` | Audit workspace completeness without writes |
+| `flech-resolve-drift` | Investigate drift and propose a remedy |
+| `flech-review-decisions` | Review decisions and their consequences |
+| `flech-resolve-questions` | Triage open questions |
+| `flech-capture-learning` | Capture a preventive lesson |
+| `flech-verify-delivery` | Verify the extent of delivery |
+| `flech-triage-bug` | Triage defects against existing Units |
+| `flech-discover` | Discover the promise behind a request |
+| `flech-shape` | Shape agreed promises into Units |
+| `flech-design` | Design an identified Unit |
+| `flech-impact-analysis` | Trace effects of a proposed change |
+| `flech-plan` | Plan work for a designed Unit |
+| `flech-build-unit` | Coordinate authorised Unit work |
+| `flech-review-unit` | Review evidence against a Unit |
+| `flech-resume` | Resume a specific attempt safely |
+
+For a read-only check, ask “Audit outstanding work across all owners in this workspace.” For a comparison, ask “Reconcile all owners against origin/main. Keep a private checklist and show me proposals before writing.” Reconciliation can use a local Python 3 helper to compare two inventories. It reads only the files you provide. Neither workflow starts a build.
+
+The agent follows the connected Flech guide. You still decide which proposals to accept in Flech.
+
 ## While your agent works
 
 The plugin's hooks keep your agent and Flech in step. They run on your machine and send nothing anywhere:

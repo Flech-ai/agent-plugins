@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.6.0
+
+- Claude Code and Codex gain 16 [Flech workflow skills](plugins/flech-beta/README.md#workflow-skills), from discovery and design through delivery review. Each new name starts with `flech-`. The existing commands keep their names.
+- Use `flech-audit-workspace` for a read-only inventory or `flech-reconcile` to compare all owners’ work with a pinned revision. Its optional local checker flags missing versions, pending decisions and gaps across two scans. People still accept proposals.
+
 ## flech-beta 0.5.3
 
 - An OK in the pane is given only by choosing Allow on purpose; no single key approves. The pane opens on "Leave it to Claude Code", so Enter there hands the OK to Claude Code's own prompt.
