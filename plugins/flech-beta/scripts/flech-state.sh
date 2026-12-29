@@ -9,6 +9,7 @@
 # never a specification's words, never a token, never a file's contents.
 #   v=1                    the file's shape (first line only)
 #   connected=yes|no       what work.here said last, with connected_remote=<address> of the checkout it was called from
+#   workspace=<id>|unresolved  repository match only, never proof of a selected workspace or identity
 #   unit=<id>              the Unit in work in this session, with unit_remote=<address> of the checkout it was recorded in
 #   attempt=<id>           the attempt unit.work.begin opened
 #   task=<id>              the last task unit.task.update changed, with task_state=todo|doing|done|blocked|dropped
@@ -262,7 +263,7 @@ fh_state_open() {
 # fh_state_load: S_<key> for each key. Fails when the file is missing or unreadable, or its first line is not v=1. A later
 # line whose value is not of its key's shape (a cut write, two writes run together) is skipped: the value before it stands.
 fh_state_load() {
-  S_v='' S_connected='' S_connected_remote='' S_unit='' S_unit_remote='' S_attempt='' S_task='' S_task_state=''
+  S_v='' S_workspace='' S_connected='' S_connected_remote='' S_unit='' S_unit_remote='' S_attempt='' S_task='' S_task_state=''
   S_reported='' S_changed='' S_nudged='' S_stop_asked=''
   [ -n "$FH_FILE" ] && [ -f "$FH_FILE" ] && [ -r "$FH_FILE" ] || return 1
   _fh_s=$(awk '
@@ -273,6 +274,7 @@ fh_state_load() {
       e = index($0, "="); if (e < 2) next
       k = substr($0, 1, e - 1); v = substr($0, e + 1)
       if (k == "connected") ok = (v == "yes" || v == "no")
+      else if (k == "workspace") ok = (id(v) || v == "unresolved")
       else if (k == "connected_remote" || k == "unit_remote") ok = addr(v)
       else if (k == "unit" || k == "attempt" || k == "task") ok = id(v)
       else if (k == "task_state") ok = (v == "todo" || v == "doing" || v == "done" || v == "blocked" || v == "dropped")
@@ -280,6 +282,15 @@ fh_state_load() {
       else if (k == "changed" || k == "stop_asked") ok = (v == "0" || v == "1")
       else ok = 0
       if (!ok) next
+      # Session history can span accounts, workspaces and Units. Drop stale work hints
+      # on a changed or ambiguous match, retaining the outstanding edit reminder.
+      if (k == "workspace" && (v == "unresolved" || last[k] != v)) {
+        delete last["unit"]; delete last["unit_remote"]
+        delete last["attempt"]; delete last["task"]; delete last["task_state"]
+      }
+      if (k == "unit" && last[k] != v) {
+        delete last["attempt"]; delete last["task"]; delete last["task_state"]
+      }
       last[k] = v; if (!(k in seen)) { seen[k] = 1; order[++n] = k }
     }
     END {
@@ -294,6 +305,7 @@ fh_state_load() {
     _fh_v=${_fh_line#*=}
     case ${_fh_line%%=*} in
       v) S_v=$_fh_v ;;
+      workspace) S_workspace=$_fh_v ;;
       connected) S_connected=$_fh_v ;;
       connected_remote) S_connected_remote=$_fh_v ;;
       unit) S_unit=$_fh_v ;;
@@ -382,5 +394,5 @@ fh_session_facts() {
     _fh_where="This folder is a git checkout."
   fi
 
-  printf '%s\n' "The person uses Flech, which keeps what their team promised the people who use the product (Intents) and the work that delivers it (Units). $_fh_where Before changing what the product does for its users, the working-in-flech skill applies: its first step is calling work.here. A change no user would notice (a refactor, a typo, a test) needs nothing from Flech. The plugin's start skill shows where this checkout stands."
+  printf '%s\n' "The person uses Flech as the source of truth for product work. $_fh_where The working-in-flech skill covers discussions, design, planning, implementation and handovers. Its first step is work.here to verify identity, account and workspace. A supplied workspace needs validation. Without one, a unique matching checkout can identify it. Conflicts or uncertainty need the person's choice before work. Flech holds Intents, Units, decisions, plans and results. Agents coordinate on the Unit board. The start skill shows current work."
 }

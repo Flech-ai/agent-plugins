@@ -130,21 +130,26 @@ main() {
   case $TOOL in
     work_here)
       read_answer 'keep[0] keep[1] keep[2] keep[3] keep[4] keep[5] keep[6] keep[7]' || return 0
-      connected='' branch=''
+      connected='' branch='' workspace=''
       IFS='
 '
       set -f
       for keep in $A_keep; do
         case $keep in
           connected=yes | connected=no) [ -n "$connected" ] || connected=${keep#connected=} ;;
+          workspace_id=*) workspace=$(fh_id "${keep#workspace_id=}") ;;
           branch_unit_id=*) [ -n "$branch" ] || branch=$(fh_id "${keep#branch_unit_id=}") ;;
         esac
       done
       set +f
       unset IFS
       [ -n "$connected" ] || return 0
-      set -- "connected=$connected" "connected_remote=$FH_REMOTE"
-      [ -n "$branch" ] && set -- "$@" "unit=$branch" "unit_remote=$FH_REMOTE"
+      # Both one and several matches carry connected=yes. Only one has a workspace_id.
+      [ "$connected" = yes ] || workspace=''
+      set -- "connected=$connected" "connected_remote=$FH_REMOTE" "workspace=${workspace:-unresolved}"
+      if [ -n "$workspace" ] && [ -n "$branch" ]; then
+        set -- "$@" "unit=$branch" "unit_remote=$FH_REMOTE"
+      fi
       ;;
     unit_work_begin)
       read_answer 'id unitId' || return 0

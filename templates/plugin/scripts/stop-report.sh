@@ -32,12 +32,12 @@ main() {
     if [ "$S_reported" = 1 ]; then
       what="files changed in this session after its last unit.work.report to Flech"
     else
-      what="files changed in this session and no unit.work.report has gone to Flech"
+      what="files changed and the local hook saw no unit.work.report for them. Saved reports can be checked with unit.work.reports before retrying"
     fi
     if fh_unit_here; then
       said="Flech: $what. Unit $S_unit${S_attempt:+ (attempt $S_attempt)} is in work in this session. A report records what was done and the checks that ran. $ONCE"
     else
-      said="Flech: $what, and no Unit is in work in it. work.here says where a change to what the product does for its users belongs, and a report records it there. $ONCE"
+      said="Flech: $what. The local hook has no Unit hint. work.here says where a change to what the product does for its users belongs, and a report records it there. $ONCE"
     fi
   else
     # There, but not of the known shape. grep answers 0 (asked already), 1 (not asked) or 2 (cannot be read): only 1 goes on.

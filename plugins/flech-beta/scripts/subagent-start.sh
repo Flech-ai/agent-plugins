@@ -14,12 +14,17 @@ main() {
   fh_repo_of "$F_cwd" || FH_REMOTE=
 
   if fh_state_open && fh_state_load; then
-    if fh_not_in_flech; then
-      facts="$facts In this session work.here said this repository is not in Flech."
-    elif fh_unit_here; then
-      facts="$facts In this session Unit $S_unit is in work${S_task:+, and its task $S_task is marked $(fh_task_state_name "$S_task_state")}."
+    if [ -n "$FH_REMOTE" ] && [ "$S_connected_remote" = "$FH_REMOTE" ]; then
+      case $S_workspace in
+        unresolved) facts="$facts The last lookup had no unique workspace match." ;;
+        '') ;;
+        *) facts="$facts The last repository match was workspace $S_workspace. This is a hint pending verification against the assignment." ;;
+      esac
+    fi
+    if fh_unit_here; then
+      facts="$facts The local session suggests Unit $S_unit is in work${S_task:+, and its task $S_task is marked $(fh_task_state_name "$S_task_state")}."
     else
-      facts="$facts In this session no Unit is in work yet."
+      facts="$facts The local session has no matching Unit hint."
     fi
   fi
   fh_say_context SubagentStart "$facts"

@@ -37,6 +37,12 @@ Nothing needs pasting into `CLAUDE.md` or `AGENTS.md`. When a session starts in 
 
 It tells you what is in work here and offers the next step. It writes `AGENTS.md` or `CLAUDE.md` only when you say yes.
 
+## Choosing a workspace
+
+Flech is the shared product record. A new agent checks who is signed in and which account and workspace the request belongs to. You can give it a workspace name, ID or link. If you leave it out, one verified checkout match usually suffices. When several workspaces match, the agent asks which you mean. A helper without a safe choice reports the blocker to its lead.
+
+The startup hook gives local context. The agent verifies the target through Flech before product work. This guidance does not grant permissions or enforce access control. The Unit board keeps agent discussions and handovers available to the next session.
+
 ## Workflow skills
 
 Ask in ordinary language or select a skill. For example, use `/flech-beta:flech-reconcile` in Claude Code or select `flech-reconcile` from the Codex skills menu. Include your workspace and revision if they are ambiguous. The existing `start` and `working-in-flech` names still work.
@@ -75,7 +81,7 @@ The plugin's hooks keep your agent and Flech in step. They run on your machine a
 
 In a repository `work.here` says is not in Flech, the hooks stay quiet.
 
-To do this, the plugin keeps one small file per session in its data folder (on Claude Code `~/.claude/plugins/data/`, on Codex the folder Codex gives it), readable by you only. It holds ids and yes-or-no flags only: the repository's address with any user name or token taken off, the Unit and task in work, and whether a report was sent. Never your code, a specification's words or a token: Flech's answers are read at fixed places (an id, a task's state, whether this repository is in Flech), so nothing your team wrote in a title or a specification can change what the file says. When a session starts, the plugin removes its own session files that have not changed for 30 days, and nothing else.
+To do this, the plugin keeps one small file per session in its data folder (on Claude Code `~/.claude/plugins/data/`, on Codex the folder Codex gives it), readable by you only. It holds ids and yes-or-no flags only: the repository's address with any user name or token taken off, the most recent repository workspace match, the Unit and task in work, and whether a report was sent. Never your code, a specification's words or a token: Flech's answers are read at fixed places (an id, a task's state, whether this repository is in Flech), so nothing your team wrote in a title or a specification can change what the file says. When a session starts, the plugin removes its own session files that have not changed for 30 days, and nothing else.
 
 The notes never come every turn. Each is written to the file before it is given, and not given when that write fails (a read-only folder, a full disk). With no file at all (no edit or commit was seen in the session) the end of the turn is not held; a file that cannot be made sense of holds it once.
 

@@ -277,7 +277,7 @@ class Session:
         check(len(files) == 1, f"{self.client} {self.name}: one state file per session, found {len(files)}")
         lines = files[0].read_text(encoding="utf-8").splitlines()
         kept: dict[str, str] = {}
-        allowed = {"v", "connected", "connected_remote", "unit", "unit_remote", "attempt", "task", "task_state", "reported",
+        allowed = {"v", "workspace", "connected", "connected_remote", "unit", "unit_remote", "attempt", "task", "task_state", "reported",
                    "changed", "nudged", "stop_asked"}
         check(lines[:1] == ["v=1"], f"{self.client} {self.name}: the first line is {lines[:1]}")
         for line in lines:
@@ -515,6 +515,31 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     check(s.say("pre-edit") == "", f"{client}: edit held with the branch's Unit in work")
     print(f"ok: {client}: the branch's Unit from work.here counts as in work")
 
+    # A cached Unit only describes its original workspace. Several matches can
+    # also return connected=yes, but they carry no unique workspace ID.
+    for name, keep in (
+        ("switched", ["connected=yes", f"workspace_id={WORKSPACE[:-1]}9"]),
+        ("several", ["connected=yes", "workspaces=2"]),
+        ("none", ["connected=no"]),
+    ):
+        s = session("workspace-" + name)
+        s.say("session-start")
+        s.say("post-work-here")
+        s.say("post-work-begin")
+        s.say("post-task-update")
+        s.say("post-work-here")
+        helper = s.say("subagent-start")
+        check(all(x in helper for x in (WORKSPACE, UNIT, TASK)), f"{client}: lost valid hints: {helper}")
+        s.record("post-work-here", here_answer(keep, SPOOF), "result")
+        helper = s.say("subagent-start")
+        check(all(x not in helper for x in (WORKSPACE, UNIT, TASK)), f"{client}: stale {name} hints: {helper}")
+        expected = WORKSPACE[:-1] + "9" if name == "switched" else "unresolved"
+        check(s.state().get("workspace") == expected, f"{client}: workspace {name} not recorded")
+        if name == "switched":
+            check(expected in helper, f"{client}: missing changed match")
+            check(decision(s.say("pre-edit")) == "deny", f"{client}: stale Unit bypassed edit nudge")
+    print(f"ok: {client}: same workspace retains hints, new or ambiguous matches clear them")
+
     # 5. A repository work.here says is not in Flech: no nudge, no reminder, no note.
     s = session("not-in-flech")
     s.say("session-start")
@@ -697,7 +722,7 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     s.state_file().write_bytes(f"v=1\nchanged=1\nunit=0193c0de-0000-70\x01\nstop_asked=1x\ntask_state=sideways\nconnected=maybe\nchang".encode()
                                + f"ed=1\nattempt={ATTEMPT}junk\nzzz\n=1\n".encode())
     held = s.say("stop")
-    check(decision(held) == "block" and "no Unit is in work" in json.loads(held)["reason"], f"{client}: garbage lines: {held!r}")
+    check(decision(held) == "block" and "no Unit hint" in json.loads(held)["reason"], f"{client}: garbage lines: {held!r}")
     check(s.say("stop") == "", f"{client}: garbage lines: Stop held twice")
     s.state_file().write_bytes(b"v=1\nchanged=1\nstop_asked=1\n")
     s = session("cut-last-line")

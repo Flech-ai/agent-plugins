@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.6.1
+
+- A new session checks the signed-in account and workspace before product work. A clear checkout match can supply a missing workspace. Ambiguity needs a choice, and an unattended helper can report a blocker.
+- The working guide maps requests to skills and keeps product outcomes and agent handovers in Flech. Helpers lose stale Unit and task hints when the repository match changes or becomes ambiguous.
+
 ## flech-beta 0.6.0
 
 - Claude Code and Codex gain 16 [Flech workflow skills](plugins/flech-beta/README.md#workflow-skills), from discovery and design through delivery review. Each new name starts with `flech-`. The existing commands keep their names.

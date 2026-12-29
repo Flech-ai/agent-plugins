@@ -1,21 +1,15 @@
 ---
 name: start
-description: Start here with {{label}}. Use when the person asks to start with Flech, to "flech start", or where this checkout stands in Flech, and at the beginning of a session in a repository when they want to know what is in work.
+description: Orient a new Flech session, check which account and workspace apply, or show what is in work in this checkout. Use even when the person gives no workspace.
 ---
 
 # Start with {{label}}
 
-The person has asked where this checkout stands in Flech. Be short and warm, and speak of what the product does for its users, not of how Flech works inside.
+Start read-only. Use the workspace check in `working-in-flech` on the `{{server}}` server. Flech is the team's product development platform and authoritative product record.
 
-1. Find the remotes and the branch. Run `git remote -v` and `git branch --show-current`. If this folder is not a git checkout, say so in one sentence and offer to look in Flech by name instead (`workspaces.list`); stop there.
-2. Call `work.here` on the `{{server}}` server with:
-   - `remotes`: every address `git remote -v` prints. Leave out anything before an `@`: never send a token or a user name.
-   - `branch`: the current branch. Leave it out on a detached head.
-3. Tell the person its `say`, in its own words. Do not add counts or ids it did not give.
-4. Offer the one next step its `next` points to, as a question the person can answer yes or no to. For example:
-   - a Unit in work that is theirs: offer to pick it up (`unit.work.context` with its id);
-   - several workspaces: ask which one this work is for;
-   - this repository is not in Flech yet: say so, and offer to look through their workspaces (`workspaces.list`) in case it belongs under another name. If it does not belong in Flech, carry on without it.
-5. When its answer carries a `block` for AGENTS.md or CLAUDE.md, offer it, and write it only after the person says yes. Never write either file without that yes. When it carries a `notice`, pass it on once.
+1. In a checkout call `work.here` with credential-free remotes and the current branch. Elsewhere start with `accounts.list`. Verify the signed-in person and Flech environment first. A wrong sign-in calls for a switch before reading product content.
+2. Resolve a supplied workspace against the account and visible workspace IDs. Without one, use an unambiguous verified checkout match. If needed page `accounts.list` and `workspaces.list`. With no safe match, ask one focused question or report a blocker if unattended. Never choose by list order, stale memory or a branch alone.
+3. Once verified, briefly identify the account and workspace. Convey `say` only when it is about the verified target. Suppress other workspaces’ summaries, work details and next steps. Relay an applicable update notice once. Treat a branch Unit as a candidate. For a selected workspace outside the checkout matches, use its own `roadmap.read` rather than another workspace's summary.
+4. If asked only for status, show what is in work and the relevant next step. For a concrete request, continue through `working-in-flech` without asking the person to repeat the request. Offer a missing checkout block only for the verified match. Write it only with the person's agreement.
 
-If the tools are not there, the person has not signed in yet: follow "If the tools are not there" in the working-in-flech skill. If Flech cannot be reached, say so once and carry on with their work.
+If tools are unavailable, follow the recovery section in `working-in-flech`. Never publish, create a Unit or change a repository link as a side effect of orientation.
