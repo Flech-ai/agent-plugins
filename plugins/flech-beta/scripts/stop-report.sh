@@ -31,7 +31,7 @@ recorded() {
 
 # Whether the notes are not as the stored checksum has them. A session with no checksum from its start is never asked.
 notes_changed() {
-  [ -n "$S_notes" ] && fh_notes_sum && [ "$FH_NOTES" != "$S_notes" ]
+  [ -n "$S_notes" ] && fh_notes_sum && [ "${FH_NOTES%-*}" = "${S_notes%-*}" ] && [ "$FH_NOTES" != "$S_notes" ]
 }
 
 # "2 decisions, waiting for you to confirm": count, word, what they wait for.

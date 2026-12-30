@@ -141,6 +141,7 @@ class Session:
         subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin", remote], check=True, capture_output=True)
         (self.repo / "src/refunds.ts").write_text("export const limit = 3;\n", encoding="utf-8")
         self.session = f"{client}-{name}-0193c0de"
+        self.transcript = self.home / "transcript.jsonl"
         self.memory = self.home / "memory"  # Claude Code's private notes: beside the transcript
         manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         mcp = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))
@@ -172,7 +173,7 @@ class Session:
     def event(self, fixture: str) -> tuple[str, dict]:
         text = (FIXTURES / self.client / f"{fixture}.json").read_text(encoding="utf-8")
         for key, value in {"@REPO@": self.repo, "@OUTSIDE@": self.outside, "@SESSION@": self.session,
-                           "@TRANSCRIPT@": self.home / "transcript.jsonl", "@PLUGIN@": self.plugin_name, "@SERVER@": self.server}.items():
+                           "@TRANSCRIPT@": self.transcript, "@PLUGIN@": self.plugin_name, "@SERVER@": self.server}.items():
             text = text.replace(key, json.dumps(str(value))[1:-1])
         return text, json.loads(text)
 
@@ -415,7 +416,9 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     facts = s.say("session-start")
     check("work.here" in facts and "github.com/acme/shop.git" in facts, f"{client}: session-start facts: {facts!r}")
     st = s.state()
-    check(st.pop("notes", None) == (None if client == "codex" else "4294967295") and st == {"v": "1"}, f"{client}: state at start {s.state()}")
+    kept = st.pop("notes", None)
+    check((kept is None if client == "codex" else re.fullmatch(r"[0-9]+-[0-9]+", kept or "") is not None) and st == {"v": "1"},
+          f"{client}: state at start {s.state()}")
     first = s.say("pre-edit")
     check(decision(first) == "deny", f"{client}: first edit not held: {first!r}")
     reason = json.loads(first)["hookSpecificOutput"]["permissionDecisionReason"]
@@ -1120,6 +1123,8 @@ def run_decisions(client: str, top: Path, session) -> None:
         check(s.dropping("stop-report.sh", "stop", "shown=1") == "", f"{client}: the line given when its reset was dropped")
     print(f"ok: {client}: odd names noticed; links, unreadable, oversized, dropped writes and places not in Flech ask nothing")
 
+    run_note_folders(client, top, session)
+
     s = session("notes-many")
     s.memory.mkdir()
     for number in range(200):
@@ -1131,6 +1136,79 @@ def run_decisions(client: str, top: Path, session) -> None:
     took = time.monotonic() - started_at
     check(ASK in reason_of(held), f"{client}: a change among 200 notes: {held!r}")
     print(f"ok: {client}: 200 notes of 20 KB checked at start and at Stop in {took:.2f} s")
+
+
+def project_name(path: Path) -> str:
+    """The folder Claude Code gives a directory under projects/: every other character than a letter or digit is a dash."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
+
+def git(folder: Path, *arguments: str) -> None:
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments],
+                   check=True, capture_output=True, env=env)
+
+
+def run_note_folders(client: str, top: Path, session) -> None:
+    """Claude Code keeps a repository's notes in one folder, named for its main checkout, while the transcript is in the folder
+    of the directory the session works in."""
+
+    def placed(name: str, where: str) -> tuple[Session, Path, Path]:
+        s = session(name)
+        projects = s.home / "projects"
+        if where == "dots and spaces":
+            s.repo.rename(s.home / "my.code and notes")
+            s.repo = s.home / "my.code and notes"
+        git(s.repo, "commit", "--allow-empty", "-q", "-m", "first")
+        cwd = s.repo
+        if where in ("worktree", "dots and spaces"):
+            cwd = s.home / "side.tree of shop"
+            git(s.repo, "worktree", "add", "-q", "--detach", str(cwd))
+        elif where == "subfolder":
+            cwd = s.repo / "src"
+        s.transcript = projects / project_name(cwd) / "t.jsonl"
+        s.memory = s.transcript.parent / "memory"
+        shared = projects / project_name(s.repo) / "memory"
+        s.transcript.parent.mkdir(parents=True)
+        shared.parent.mkdir(exist_ok=True)
+        s.say("session-start", cwd=cwd)
+        return s, cwd, shared
+
+    for where in ("worktree", "subfolder", "dots and spaces"):
+        s, cwd, shared = placed("folders-" + where.replace(" ", "-"), where)
+        check(s.say("stop", cwd=cwd) == "", f"{client} {where}: held with no note")
+        shared.mkdir()
+        (shared / "a.md").write_text("five", encoding="utf-8")
+        check(ASK in reason_of(s.say("stop", cwd=cwd)), f"{client} {where}: a note of the repository's folder not noticed")
+        check(s.say("stop", cwd=cwd) == "", f"{client} {where}: asked twice")
+        s.note("b.md", "beside the transcript")
+        check(ASK in reason_of(s.say("stop", cwd=cwd)), f"{client} {where}: a note beside the transcript not noticed")
+        shared.rename(shared.parent / "memory.old")
+        shared.symlink_to(shared.parent / "memory.old")
+        s.note("b.md", "changed")
+        check(s.say("stop", cwd=cwd) == "", f"{client} {where}: asked with a linked folder for the repository")
+
+    s, cwd, shared = placed("folders-main-root", "main root")
+    check(shared == s.memory, f"{client}: the two folders differ at the main root")
+    once = subprocess.run(["cksum"], input=f"{shared}\n".encode(), capture_output=True, check=True).stdout.split()[0].decode()
+    check(s.state()["notes"].split("-")[0] == once, f"{client}: the one folder at the main root counted twice")
+    s.note("a.md", "five")
+    check(ASK in reason_of(s.say("stop", cwd=cwd)) and s.say("stop", cwd=cwd) == "", f"{client}: main root")
+
+    # Another repository's folder is another set of notes: nothing is compared, and the first checksum stays.
+    s, cwd, shared = placed("folders-moved", "subfolder")
+    other = s.home / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    before = s.state()["notes"]
+    (s.transcript.parent.parent / project_name(other) / "memory").mkdir(parents=True)
+    (s.transcript.parent.parent / project_name(other) / "memory" / "o.md").write_text("theirs", encoding="utf-8")
+    check(s.say("stop", cwd=other) == "" and s.say("stop-active", cwd=other) == "", f"{client}: asked about another repository's notes")
+    check(s.state()["notes"] == before, f"{client}: another repository replaced the first checksum")
+    shared.mkdir()
+    (shared / "a.md").write_text("five", encoding="utf-8")
+    check(ASK in reason_of(s.say("stop", cwd=cwd)), f"{client}: back in the session's repository, the change is not noticed")
+    print(f"ok: {client}: notes seen from a worktree, a subfolder and a path with dots and spaces; one folder counted once")
 
 
 MOD_TEST = ROOT / "tests" / "mod" / "start-mod.test.mjs"

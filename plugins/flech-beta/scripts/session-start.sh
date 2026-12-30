@@ -26,7 +26,7 @@ clean_old_states() {
 
 start_state() {
   fh_read_input
-  fh_fields "session_id transcript_path"
+  fh_fields "session_id cwd transcript_path"
   fh_state_open || return 0
   clean_old_states
   if [ ! -f "$FH_FILE" ]; then

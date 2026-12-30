@@ -17,7 +17,7 @@
 #   changed=1|0            a file in a git checkout was edited, or a git commit ran, since the last report (0: none since)
 #   nudged=1               the edit nudge was given
 #   stop_asked=1|0         the end-of-turn note was given for the changes since the last report (0: a report came after it)
-#   notes=<number>         one checksum of Claude Code's private notes, as they were at the last look (no name, no word)
+#   notes=<n>-<n>          checksums of which note folders, and of what they held at the last look (no name, no word)
 #   decided=<n>            Decisions one call recorded in Flech; asked=<n> and answered=<n> likewise for questions asked and
 #                          answers proposed. One line per call, added up (never a total rewritten: parallel hooks would lose one)
 #   shown=1                the person was told what was recorded: the adding up starts again after this line
@@ -311,7 +311,7 @@ fh_state_load() {
       else if (k == "task_state") ok = (v == "todo" || v == "doing" || v == "done" || v == "blocked" || v == "dropped")
       else if (k == "reported" || k == "nudged") ok = (v == "1")
       else if (k == "changed" || k == "stop_asked") ok = (v == "0" || v == "1")
-      else if (k == "notes") ok = (length(v) <= 10 && v ~ /^[0-9]+$/)
+      else if (k == "notes") ok = (length(v) <= 21 && v ~ /^[0-9]+-[0-9]+$/)
       else if (k == "shown") ok = (v == "1")
       else if (k == "decided" || k == "asked" || k == "answered") ok = (length(v) <= 3 && v ~ /^[0-9]+$/)
       else ok = 0
@@ -379,42 +379,67 @@ fh_state_add() {
   { printf '\n%s\n' "$@" >>"$FH_FILE"; } 2>/dev/null
 }
 
-# fh_notes_sum: FH_NOTES, one checksum over the names and contents of Claude Code's private notes of this project: the *.md
-# files directly in memory/ beside the transcript. No folder reads as an empty one, so a first note is a change. Fails, so
-# that nothing is asked, on Codex, with no transcript path, for a folder that is a link or cannot be read, for a note that
-# cannot be read, and for more than 500 files or 16 MB (the hook has 5 seconds). The names are sorted by the glob (LC_ALL=C).
+# Claude Code's private notes of a project: the *.md files directly in two folders, counted once when they are one. memory/
+# beside the transcript (the session's working folder), and memory/ under the main checkout's name, which its worktrees and
+# subfolders share: <projects>/<root, with every other character than a letter or digit as a dash>, <projects> taken from the
+# transcript path alone. Not seen: a name over 200 characters (Claude Code cuts it and adds a hash), autoMemoryDirectory,
+# and CLAUDE_CODE_PROJECT_DIR_NAME.
+
+# fh_notes_repo_folder <projects>: the shared folder for the checkout in F_cwd. Prints nothing where there is none to name
+# (no checkout, a git directory not called .git); fails when it cannot be worked out.
+fh_notes_repo_folder() {
+  command -v git >/dev/null 2>&1 && [ -n "$F_cwd" ] || return 0
+  _fh_common=$(git -C "$F_cwd" rev-parse --git-common-dir 2>/dev/null) || return 0
+  case $_fh_common in .git | */.git) ;; *) return 0 ;; esac
+  _fh_root=$(cd "$F_cwd" 2>/dev/null && cd "$_fh_common/.." 2>/dev/null && pwd -P) || return 1
+  # A character of several bytes is one dash: its continuation bytes go first.
+  _fh_name=$(printf '%s' "$_fh_root" | tr -d '\200-\277' | tr -c 'A-Za-z0-9' '-')
+  [ ${#_fh_name} -le 200 ] || return 0
+  printf '%s/%s/memory' "$1" "$_fh_name"
+}
+
+# fh_notes_of <folder>: the checksums of its notes. No folder reads as an empty one, so a first note is a change. Fails for a
+# folder that is a link or cannot be read, a note that cannot be read, and more than 500 files or 16 MB (the hook has 5
+# seconds). The names are sorted by the glob (LC_ALL=C).
+fh_notes_of() (
+  [ ! -L "$1" ] || exit 1
+  [ -e "$1" ] || exit 0
+  [ -d "$1" ] && [ -r "$1" ] && cd "$1" 2>/dev/null || exit 1
+  # Counted before the loop: building a long list in sh costs more with every entry.
+  set -- ./*.md
+  [ $# -le 500 ] || exit 1
+  _fh_n=$#
+  for _fh_f in "$@"; do
+    [ -f "$_fh_f" ] && [ ! -L "$_fh_f" ] && set -- "$@" "$_fh_f"
+  done
+  shift "$_fh_n"
+  [ $# -gt 0 ] || exit 0
+  _fh_size=$(wc -c "$@" 2>/dev/null | tail -n 1 | awk '{ print $1 }')
+  [ "$_fh_size" -le 16777216 ] 2>/dev/null || exit 1
+  cksum "$@" 2>/dev/null
+)
+
+# fh_notes_sum: FH_NOTES, <which folders>-<what they hold>, two checksums: no name and no word. Two values are compared only
+# when they are of the same folders (a session that moved to another repository has others). Fails, so that nothing is asked,
+# on Codex, with no transcript path, and whenever a folder cannot be told or read.
 fh_notes_sum() {
   FH_NOTES=''
   fh_is_codex && return 1
-  case $F_transcript_path in /*) ;; *) return 1 ;; esac
-  _fh_notes=${F_transcript_path%/*}/memory
-  [ ! -L "$_fh_notes" ] || return 1
-  if [ -e "$_fh_notes" ]; then
-    [ -d "$_fh_notes" ] && [ -r "$_fh_notes" ] && [ -x "$_fh_notes" ] || return 1
+  case $F_transcript_path in /*/*/*) ;; *) return 1 ;; esac
+  _fh_project=${F_transcript_path%/*}
+  _fh_own=$_fh_project/memory
+  _fh_shared=$(fh_notes_repo_folder "${_fh_project%/*}") || return 1
+  [ "$_fh_shared" != "$_fh_own" ] || _fh_shared=
+  _fh_held=$(fh_notes_of "$_fh_own") || return 1
+  if [ -n "$_fh_shared" ]; then
+    _fh_more=$(fh_notes_of "$_fh_shared") || return 1
+    _fh_held="$_fh_held
+$_fh_more"
   fi
-  _fh_sum=$(
-    set --
-    if [ -d "$_fh_notes" ]; then
-      cd "$_fh_notes" 2>/dev/null || exit 1
-      # Counted before the loop: building a long list in sh costs more with every entry.
-      set -- ./*.md
-      [ $# -le 500 ] || exit 1
-      _fh_n=$#
-      for _fh_f in "$@"; do
-        [ -f "$_fh_f" ] && [ ! -L "$_fh_f" ] && set -- "$@" "$_fh_f"
-      done
-      shift "$_fh_n"
-    fi
-    _fh_all=
-    if [ $# -gt 0 ]; then
-      _fh_size=$(wc -c "$@" 2>/dev/null | tail -n 1 | awk '{ print $1 }')
-      [ "$_fh_size" -le 16777216 ] 2>/dev/null || exit 1
-      _fh_all=$(cksum "$@" 2>/dev/null) || exit 1
-    fi
-    printf '%s' "$_fh_all" | cksum
-  ) || return 1
-  FH_NOTES=${_fh_sum%% *}
-  [ -n "$FH_NOTES" ]
+  _fh_which=$(printf '%s\n' "$_fh_own" ${_fh_shared:+"$_fh_shared"} | cksum)
+  # Empty lines left out: a missing folder and an empty one read the same.
+  _fh_what=$(printf '%s\n' "$_fh_held" | sed '/^$/d' | cksum)
+  FH_NOTES=${_fh_which%% *}-${_fh_what%% *}
 }
 
 # Whether the Unit recorded in this session was recorded for the checkout at hand (an unknown origin on either side counts as the same).
