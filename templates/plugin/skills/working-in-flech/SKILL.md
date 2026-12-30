@@ -64,6 +64,7 @@ A purely mechanical code question needs no product record. Record any resulting 
 - When you ask the person to choose between options, write your recommendation and its trade-off into the question, so the reason is kept with the choice.
 - When you make a choice yourself (a default, a limit, a trade-off between two ways), write it as a Decision block at that moment: the decision, why, its type, the options turned down and what follows. It stays Proposed until the person confirms it.
 - For authorised implementation begin with `unit.work.begin` on the current basis and report as you go with `unit.work.report`. The result names every check you ran and how it went, and the commit or pull request.
+- Keep a decision about the product in {{label}} first (a Decision block in the Unit, or an answer on the Intent). A private note of your own only points to it, since nobody else can read it.
 - When you learn something the team should keep (a mistake that cost time, a rule that prevents it), propose it with `lesson.propose`.
 - Only for completed work ready for requested release, propose the version with `unit.version.live` and the promises it delivers. The person accepts it in {{label}}.
 

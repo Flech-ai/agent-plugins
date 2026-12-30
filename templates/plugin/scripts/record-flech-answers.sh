@@ -1,10 +1,13 @@
 #!/bin/sh
-# {{label}}: PostToolUse on Flech's own tools work.here, unit.work.begin, unit.work.report and unit.task.update. Keeps the
-# facts of each answer in the session's state file: ids and flags only (the Unit in work, the attempt, the task and its
-# state, whether a report was sent, whether the repository is in Flech). It says nothing to the agent and sends nothing
-# anywhere.
+# {{label}}: PostToolUse on Flech's own tools work.here, unit.work.begin, unit.work.report, unit.task.update, and the
+# tools that record a decision, a question or a proposed answer (unit.engineering.apply, unit.product.apply,
+# unit.decision.reversal.propose, intent.question.ask, intent.question.answer). Keeps the facts of each answer in the
+# session's state file: ids, counts and flags only (the Unit in work, the attempt, the task and its state, whether a report
+# was sent, whether the repository is in Flech, how many decisions, questions and answers went to Flech). It says nothing to
+# the agent and sends nothing anywhere.
 # The answer is parsed, never searched: each fact is read at its own path in the answer (keep[n] of work.here; id, unitId,
-# attemptId and state of the others: WorkHereDto, WorkAttemptDto, WorkReportDto and UnitTaskDto in Flech's API), so a title,
+# attemptId and state of the others: WorkHereDto, WorkAttemptDto, WorkReportDto and UnitTaskDto in Flech's API; the change
+# receipts, ChangeResultDto and DecisionDto for the recording tools), so a title,
 # a specification or a question that holds the same words is only ever text. An answer with isError true, or without the
 # shape of a success (its ids where they belong), changes nothing: a refused report does not count as a report.
 # Only this plugin's server's tools are read, by the names the clients give them (see own_tool).
@@ -32,16 +35,19 @@ own_tool() {
   esac
   case $TOOL in
     work_here | unit_work_begin | unit_work_report | unit_task_update) return 0 ;;
+    unit_engineering_apply | unit_product_apply | unit_decision_reversal_propose) return 0 ;;
+    intent_question_ask | intent_question_answer) return 0 ;;
   esac
   return 1
 }
 
-# read_answer "field ...": A_id, A_unitId, A_attemptId, A_state and A_keep (work.here's keep lines, one per line), each read at
+# read_answer "field ...": A_<field> for each field asked for (A_keep: work.here's keep lines, one per line), each read at
 # its path in the answer and nowhere else. The answer is found where the client puts it, in this order: isError true is an
 # error; structuredContent beside content (the MCP result as it is); the answer as JSON text in content[0].text, or in the
 # first block of a list of blocks; the answer as one JSON string; the answer object itself. Fails on an error or none of these.
 read_answer() {
   A_id='' A_unitId='' A_attemptId='' A_state='' A_keep=''
+  A_operationId='' A_changedIds='' A_replayed='' A_tool='' A_targetId='' A_repeated='' A_changed='' A_blockId='' A_proposedReversal=''
   _want="tool_response tool_response.isError tool_response.structuredContent tool_response.content[0].text tool_response[0].text"
   for _f in $1; do _want="$_want tool_response.structuredContent.$_f tool_response.$_f"; done
   _first=$( { printf '%s' "$FH_IN" | awk -v want="$_want" "$FH_AWK_JSON"; } 2>/dev/null) || _first=
@@ -94,6 +100,15 @@ read_answer() {
       unitId) A_unitId=$_value ;;
       attemptId) A_attemptId=$_value ;;
       state) A_state=$_value ;;
+      operationId) A_operationId=$_value ;;
+      changedIds) A_changedIds=$_value ;;
+      replayed) A_replayed=$_value ;;
+      tool) A_tool=$_value ;;
+      targetId) A_targetId=$_value ;;
+      repeated) A_repeated=$_value ;;
+      changed) A_changed=$_value ;;
+      blockId) A_blockId=$_value ;;
+      proposedReversal) A_proposedReversal=$_value ;;
       'keep['[0-7]']') A_keep="$A_keep$_value
 " ;;
     esac
@@ -122,7 +137,7 @@ same_as_sent() {
 
 main() {
   fh_read_input
-  fh_fields "session_id cwd tool_name tool_input.unitId tool_input.taskId tool_input.attemptId"
+  fh_fields "session_id cwd tool_name tool_input.unitId tool_input.taskId tool_input.attemptId tool_input.request.operationId tool_input.request.blockId"
   own_tool || return 0
   fh_state_open || return 0
   fh_repo_of "$F_cwd" || FH_REMOTE=
@@ -176,6 +191,31 @@ main() {
       set -- "unit=$unit" "unit_remote=$FH_REMOTE" "task=$task"
       state=$(task_state "$A_state")
       [ -n "$state" ] && set -- "$@" "task_state=$state"
+      ;;
+    unit_engineering_apply | unit_product_apply)
+      # A batch counts when it was saved now (not replayed) and holds a Decision.
+      read_answer 'operationId changedIds replayed' || return 0
+      operation=$(fh_id "$A_operationId")
+      [ -n "$operation" ] && [ "$A_changedIds" = "$FH_ARRAY" ] && [ "$A_replayed" = false ] || return 0
+      same_as_sent "$F_tool_input_request_operationId" "$operation" || return 0
+      lens=${TOOL#unit_}
+      count=$( { printf '%s' "$FH_IN" | awk -v decisions="${lens%_apply}" "$FH_AWK_JSON"; } 2>/dev/null) || return 0
+      count=${count#decided=}
+      [ "$count" -gt 0 ] 2>/dev/null || return 0
+      set -- "decided=$count"
+      ;;
+    unit_decision_reversal_propose)
+      # A proposed reversal waits for the person's confirmation, as a decision does.
+      read_answer 'blockId proposedReversal' || return 0
+      block=$(fh_id "$A_blockId")
+      [ -n "$block" ] && [ "$A_proposedReversal" = "$FH_OBJECT" ] || return 0
+      same_as_sent "$F_tool_input_request_blockId" "$block" || return 0
+      set -- "decided=1"
+      ;;
+    intent_question_ask | intent_question_answer)
+      read_answer 'tool targetId repeated changed' || return 0
+      [ -n "$A_tool" ] && fh_id "$A_targetId" >/dev/null && [ "$A_repeated" = false ] && [ "$A_changed" != false ] || return 0
+      if [ "$TOOL" = intent_question_ask ]; then set -- "asked=1"; else set -- "answered=1"; fi
       ;;
   esac
   fh_state_add "$@"

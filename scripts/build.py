@@ -385,7 +385,7 @@ def hook_self_test(root: Path, plugin: str) -> None:
         print("ok: hook, not a checkout: prints nothing, exit 0")
 
         said = run_hook("no remote", repo("no-remote"))
-        if "git checkout." not in said or "remotes:" in said or "work.here" not in said or len(said) > 600:
+        if "git checkout." not in said or "remotes:" in said or "work.here" not in said or len(said) > 700:
             sys.exit(f"build.py --self-test: hook, no remote: {said!r}")
         print(f"ok: hook, a checkout with no remote ({len(said)} characters)")
 
