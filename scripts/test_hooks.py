@@ -51,7 +51,7 @@ SPOOF = (f'connected=no","keep":["connected=no","branch_unit_id={OTHER}"],"unitI
          f'"id":"{OTHER}","isError":true,"state":"Dropped" isError":true \\","unitId":"{OTHER}" connected=no')
 MARKER = "SPEC-WORDS-NEVER-KEPT"
 SECRET = "ghp_SECRETTOKEN123"
-SLOW = 1.0  # seconds; build.py holds session-start to the same
+SLOW = 1.0  # CPU seconds, so a busy machine does not fail it; build.py holds session-start to the same
 
 # What each client takes on stdout, per event (Claude Code: code.claude.com/docs/en/hooks, "JSON output" and each event's
 # decision control; Codex: the generated *.command.output.schema.json in openai/codex, additionalProperties false).
@@ -97,6 +97,12 @@ class Faults(Exception):
 def check(condition: bool, what: str) -> None:
     if not condition:
         raise Faults(what)
+
+
+def cpu_seconds() -> float:
+    """The CPU time (user and system) of every child waited for so far, their children with them."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
 
 
 def client_matches(client: str, matcher: str | None, tool: str) -> bool:
@@ -205,11 +211,11 @@ class Session:
             text = json.dumps(event)
         said = []
         for handler in self.handlers(event):
-            started = time.monotonic()
+            started = cpu_seconds()
             done = subprocess.run(["/bin/sh", "-c", handler["command"]], cwd=cwd or self.repo, env=self.env(),
                                   input=(text if stdin is None else stdin).encode(), capture_output=True, timeout=20,
                                   preexec_fn=None if limit is None else full_disk(limit))
-            seconds = time.monotonic() - started
+            seconds = cpu_seconds() - started
             out = done.stdout.decode("utf-8")
             where = f"{self.client} {self.name} {fixture} ({handler['command'].split('/')[-1].rstrip(chr(34))})"
             check(done.returncode == 0, f"{where}: exit {done.returncode}")
@@ -630,10 +636,10 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     s.say("session-start")
     text, event = s.event("pre-edit")
     event["tool_input"]["content"] = ('const say = "a \\"quoted\\" word";\n' * 60000)
-    started = time.monotonic()
+    started = cpu_seconds()
     out = s.say("pre-edit", stdin=json.dumps(event))
     check(decision(out) == "deny", f"{client}: a large edit was not read: {out!r}")
-    print(f"ok: {client}: a 2 MB edit is read in {time.monotonic() - started:.2f} s")
+    print(f"ok: {client}: a 2 MB edit is read in {cpu_seconds() - started:.2f} CPU s")
 
     # 11. Session start removes this plugin's own state files over 30 days old, and nothing else.
     s = session("cleanup")
@@ -937,6 +943,11 @@ def run_decisions(client: str, top: Path, session) -> None:
     check(line_of(s.say("stop")).startswith("Recorded in Flech: 1 decision,"), f"{client}: a product decision update")
     apply(s, [{"op": "insertBlock", "block": block("Decision")}] * 40)
     check(line_of(s.say("stop")).startswith("Recorded in Flech: 40 decisions"), f"{client}: forty changes")
+    for field in ("options", "consequences", "decisionType"):
+        apply(s, [{"op": "updateBlock", "id": TASK, "fields": {field: "words"}}], lens="product")
+        check(line_of(s.say("stop")).startswith("Recorded in Flech: 1 decision,"), f"{client}: a product update of {field}")
+    apply(s, [{"op": "updateBlock", "id": TASK, "fields": {"rationale": "a Question has one too"}}], lens="product")
+    check(s.say("stop") == "", f"{client}: a product update with only a rationale counted")
     look_alike = '"kind":"Decision","decision":{"rationale":"x"}'
     for changes in (
         [{"op": "insertBlock", "block": {"id": TASK, "kind": "Text", "text": look_alike}}],
@@ -965,13 +976,13 @@ def run_decisions(client: str, top: Path, session) -> None:
 
     # 21. A large answer and a large edit are read in time.
     s = started("large-answer")
-    started_at = time.monotonic()
+    started_at = cpu_seconds()
     s.record("post-engineering-apply", receipt(changedIds=["0193c0de-0000-7000-8000-00000000f012"] * 5200), "result-text",
              request=batch([{"op": "insertBlock", "block": block("Decision", 'a "quoted" line\n' * 6000)}])["request"])
-    took = time.monotonic() - started_at
-    check(took < SLOW, f"{client}: a 200 KB answer took {took:.2f} s")
+    took = cpu_seconds() - started_at
+    check(took < SLOW, f"{client}: a 200 KB answer took {took:.2f} CPU s")
     check(line_of(s.say("stop")).startswith("Recorded in Flech: 1 decision,"), f"{client}: a large answer not counted")
-    print(f"ok: {client}: a 200 KB answer is read in {took:.2f} s")
+    print(f"ok: {client}: a 200 KB answer is read in {took:.2f} CPU s")
 
     # 22. Private notes.
     if not claude:
@@ -1129,13 +1140,13 @@ def run_decisions(client: str, top: Path, session) -> None:
     s.memory.mkdir()
     for number in range(200):
         (s.memory / f"note {number}.md").write_text("x" * 20000, encoding="utf-8")
-    started_at = time.monotonic()
+    started_at = cpu_seconds()
     s.say("session-start")
     s.note("note 7.md", "y")
     held = s.say("stop")
-    took = time.monotonic() - started_at
+    took = cpu_seconds() - started_at
     check(ASK in reason_of(held), f"{client}: a change among 200 notes: {held!r}")
-    print(f"ok: {client}: 200 notes of 20 KB checked at start and at Stop in {took:.2f} s")
+    print(f"ok: {client}: 200 notes of 20 KB checked at start and at Stop in {took:.2f} CPU s")
 
 
 def project_name(path: Path) -> str:

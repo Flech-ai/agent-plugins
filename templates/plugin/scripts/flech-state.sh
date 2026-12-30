@@ -86,7 +86,7 @@ function decisionat(p, v,   k) {
   } else if (p ~ /\]\.fields\.decision$/) {
     if (v != "\001{") return
     sub(/\.decision$/, "", k)
-  } else if (decisions == "product" && p ~ /\]\.fields\.(decisionType|rationale)$/) {
+  } else if (decisions == "product" && p ~ /\]\.fields\.(decisionType|options|consequences)$/) {
     if (v !~ /^"/) return
     sub(/\.[A-Za-z]+$/, "", k)
   } else return
@@ -152,7 +152,7 @@ function startstr(   p) {
   if (d < 1) exit 0
   if (typ[d] == "o" && ex[d] == "k") { skey = 1; acc = 1; cap = 512; return }
   p = curpath()
-  if (decisions != "") { if (p ~ /\.(kind|decisionType|rationale)$/) { acc = 1; cap = 64; spath = p }; return }
+  if (decisions != "") { if (p ~ /\.(kind|decisionType|options|consequences)$/) { acc = 1; cap = 64; spath = p }; return }
   if (stream != "") { if (p == stream) streaming = 1; return }
   if ((p in wanted) && !(p in done)) { acc = 1; cap = 16384; spath = p }
 }
