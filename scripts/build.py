@@ -15,11 +15,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import resource
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -357,13 +357,15 @@ def hook_self_test(root: Path, plugin: str) -> None:
 
     def run_hook(what: str, folder: Path, path: str | None = None) -> str:
         env = {"PATH": path if path is not None else os.environ.get("PATH", ""), "HOME": str(folder), "GIT_CONFIG_NOSYSTEM": "1"}
-        started = time.monotonic()
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
         done = subprocess.run(["/bin/sh", str(script)], cwd=folder, env=env, capture_output=True, input=b"{}", timeout=10)
-        seconds = time.monotonic() - started
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        # CPU time, not wall time: a busy machine does not fail it.
+        seconds = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
         if done.returncode != 0 or done.stderr:
             sys.exit(f"build.py --self-test: hook, {what}: exit {done.returncode}, stderr {done.stderr!r}")
         if seconds > 1.0:
-            sys.exit(f"build.py --self-test: hook, {what}: took {seconds:.2f} s")
+            sys.exit(f"build.py --self-test: hook, {what}: took {seconds:.2f} CPU s")
         return done.stdout.decode("utf-8")
 
     with tempfile.TemporaryDirectory() as parent:
@@ -385,7 +387,7 @@ def hook_self_test(root: Path, plugin: str) -> None:
         print("ok: hook, not a checkout: prints nothing, exit 0")
 
         said = run_hook("no remote", repo("no-remote"))
-        if "git checkout." not in said or "remotes:" in said or "work.here" not in said or len(said) > 600:
+        if "git checkout." not in said or "remotes:" in said or "work.here" not in said or len(said) > 700:
             sys.exit(f"build.py --self-test: hook, no remote: {said!r}")
         print(f"ok: hook, a checkout with no remote ({len(said)} characters)")
 

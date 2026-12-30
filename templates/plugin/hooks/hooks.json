@@ -35,7 +35,7 @@
         ]
       },
       {
-        "matcher": "^mcp__.*__(work[._]here|unit[._]work[._](begin|report)|unit[._]task[._]update)$",
+        "matcher": "^mcp__.*__(work[._]here|unit[._]work[._](begin|report)|unit[._]task[._]update|unit[._](engineering|product)[._]apply|unit[._]decision[._]reversal[._]propose|intent[._]question[._](ask|answer))$",
         "hooks": [
           {
             "type": "command",

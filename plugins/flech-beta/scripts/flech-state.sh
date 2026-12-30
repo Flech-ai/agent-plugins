@@ -17,8 +17,13 @@
 #   changed=1|0            a file in a git checkout was edited, or a git commit ran, since the last report (0: none since)
 #   nudged=1               the edit nudge was given
 #   stop_asked=1|0         the end-of-turn note was given for the changes since the last report (0: a report came after it)
+#   notes=<n>-<n>          checksums of which note folders, and of what they held at the last look (no name, no word)
+#   decided=<n>            Decisions one call recorded in Flech; asked=<n> and answered=<n> likewise for questions asked and
+#                          answers proposed. One line per call, added up (never a total rewritten: parallel hooks would lose one)
+#   shown=1                the person was told what was recorded: the adding up starts again after this line
 #
-# Only POSIX sh, awk, sed, tr, cut, grep, git and mkdir (and find and rm in session-start.sh, for state files over 30 days old).
+# Only POSIX sh, awk, sed, tr, cut, grep, git, mkdir, cksum, wc and tail (and find and rm in session-start.sh, for state files
+# over 30 days old).
 # No jq, python or node.
 
 umask 077
@@ -43,6 +48,8 @@ fh_read_input() {
 # tool_response.content[0].text. A dot or [ inside a key is read as \001, so no key can pose as a path.
 # With -v stream=<path> it writes that one string's decoded text instead, as it is and with no line added, and stops: a
 # second reader then reads the JSON a tool's answer carries as text.
+# With -v decisions=engineering|product it prints decided=<n> instead: how many changes of a specification batch
+# (tool_input.request.changes) carry a Decision, each at its exact place, so text that only spells one never counts.
 FH_AWK_JSON='
 function curpath(   k, p) {
   p = ""
@@ -69,6 +76,22 @@ function decode(s,   out, p, ch) {
   }
   return out s
 }
+# A value of a specification batch: counted once for its block, or for its change when it is an update.
+function decisionat(p, v,   k) {
+  if (p !~ /^tool_input\.request\.changes\[[0-9]+\]\./) return
+  k = p
+  if (p ~ /\]\.block\.kind$/ || p ~ /\]\.section\.blocks\[[0-9]+\]\.kind$/) {
+    if (v != "Decision") return
+    sub(/\.kind$/, "", k)
+  } else if (p ~ /\]\.fields\.decision$/) {
+    if (v != "\001{") return
+    sub(/\.decision$/, "", k)
+  } else if (decisions == "product" && p ~ /\]\.fields\.(decisionType|options|consequences)$/) {
+    if (v !~ /^"/) return
+    sub(/\.[A-Za-z]+$/, "", k)
+  } else return
+  if (!(k in hit)) { hit[k] = 1; hits++ }
+}
 function found(p) {
   done[p] = 1
   if (--left <= 0) exit 0
@@ -89,6 +112,7 @@ function flushlit(lit,   p) {
   if ((p in wanted) && !(p in done)) emit(p, lit)
 }
 function opens(ch,   p) {
+  if (invalue() && decisions != "") decisionat(curpath(), "\001" ch)
   if (invalue() && stream == "") {
     p = curpath()
     if ((p in wanted) && !(p in done)) { print p "=\001" ch; found(p) }
@@ -128,6 +152,7 @@ function startstr(   p) {
   if (d < 1) exit 0
   if (typ[d] == "o" && ex[d] == "k") { skey = 1; acc = 1; cap = 512; return }
   p = curpath()
+  if (decisions != "") { if (p ~ /\.(kind|decisionType|options|consequences)$/) { acc = 1; cap = 64; spath = p }; return }
   if (stream != "") { if (p == stream) streaming = 1; return }
   if ((p in wanted) && !(p in done)) { acc = 1; cap = 16384; spath = p }
 }
@@ -136,7 +161,8 @@ BEGIN {
   n = split(want, w, " ")
   left = 0
   for (k = 1; k <= n; k++) if (w[k] != "" && !(w[k] in wanted)) { wanted[w[k]] = 1; left++ }
-  if (left == 0 && stream == "") exit 0
+  hits = 0
+  if (left == 0 && stream == "" && decisions == "") exit 0
   d = 0; instr = 0; begun = 0
 }
 {
@@ -151,10 +177,12 @@ BEGIN {
   if (acc && slen < cap) { sbuf = sbuf seg; slen += m }
   if (b % 2 == 1) { if (acc && slen < cap) { sbuf = sbuf "\""; slen++ }; next }
   if (skey) { k = decode(sbuf); gsub(/\./, "\001", k); gsub(/\[/, "\001", k); key[d] = k }
+  else if (acc && decisions != "") decisionat(spath, (spath ~ /\.kind$/) ? decode(sbuf) : "\"" )
   else if (acc) emit(spath, decode(sbuf))
   acc = 0; skey = 0; sbuf = ""
   instr = 0
 }
+END { if (decisions != "") print "decided=" hits }
 '
 FH_OBJECT=$(printf '\001{')
 FH_ARRAY=$(printf '\001[')
@@ -163,7 +191,7 @@ FH_ARRAY=$(printf '\001[')
 fh_fields() {
   F_session_id='' F_cwd='' F_hook_event_name='' F_tool_name='' F_stop_hook_active='' F_agent_id='' F_agent_type='' F_tool_target_is_remote=''
   F_tool_input_file_path='' F_tool_input_notebook_path='' F_tool_input_command='' F_tool_input_unitId='' F_tool_input_taskId=''
-  F_tool_input_attemptId=''
+  F_tool_input_attemptId='' F_transcript_path='' F_tool_input_request_operationId='' F_tool_input_request_blockId=''
   _fh_out=$( { printf '%s' "$FH_IN" | awk -v want="$1" "$FH_AWK_JSON"; } 2>/dev/null) || _fh_out=
   IFS='
 '
@@ -178,6 +206,9 @@ fh_fields() {
       stop_hook_active) F_stop_hook_active=$_fh_v ;;
       agent_id) F_agent_id=$_fh_v ;;
       agent_type) F_agent_type=$_fh_v ;;
+      transcript_path) F_transcript_path=$_fh_v ;;
+      tool_input.request.operationId) F_tool_input_request_operationId=$_fh_v ;;
+      tool_input.request.blockId) F_tool_input_request_blockId=$_fh_v ;;
       tool_target_is_remote) F_tool_target_is_remote=$_fh_v ;;
       tool_input.file_path) F_tool_input_file_path=$_fh_v ;;
       tool_input.notebook_path) F_tool_input_notebook_path=$_fh_v ;;
@@ -264,7 +295,7 @@ fh_state_open() {
 # line whose value is not of its key's shape (a cut write, two writes run together) is skipped: the value before it stands.
 fh_state_load() {
   S_v='' S_workspace='' S_connected='' S_connected_remote='' S_unit='' S_unit_remote='' S_attempt='' S_task='' S_task_state=''
-  S_reported='' S_changed='' S_nudged='' S_stop_asked=''
+  S_reported='' S_changed='' S_nudged='' S_stop_asked='' S_notes='' S_decided=0 S_asked=0 S_answered=0
   [ -n "$FH_FILE" ] && [ -f "$FH_FILE" ] && [ -r "$FH_FILE" ] || return 1
   _fh_s=$(awk '
     function id(v) { return length(v) == 36 && v ~ /^[0-9A-Fa-f-]+$/ }
@@ -280,8 +311,13 @@ fh_state_load() {
       else if (k == "task_state") ok = (v == "todo" || v == "doing" || v == "done" || v == "blocked" || v == "dropped")
       else if (k == "reported" || k == "nudged") ok = (v == "1")
       else if (k == "changed" || k == "stop_asked") ok = (v == "0" || v == "1")
+      else if (k == "notes") ok = (length(v) <= 21 && v ~ /^[0-9]+-[0-9]+$/)
+      else if (k == "shown") ok = (v == "1")
+      else if (k == "decided" || k == "asked" || k == "answered") ok = (length(v) <= 3 && v ~ /^[0-9]+$/)
       else ok = 0
       if (!ok) next
+      if (k == "shown") { sum["decided"] = 0; sum["asked"] = 0; sum["answered"] = 0; next }
+      if (k == "decided" || k == "asked" || k == "answered") { sum[k] += v; next }
       # Session history can span accounts, workspaces and Units. Drop stale work hints
       # on a changed or ambiguous match, retaining the outstanding edit reminder.
       if (k == "workspace" && (v == "unresolved" || last[k] != v)) {
@@ -297,6 +333,7 @@ fh_state_load() {
       if (bad || NR == 0) exit 1
       print "v=1"
       for (i = 1; i <= n; i++) print order[i] "=" last[order[i]]
+      for (k in sum) print k "=" sum[k]
     }' "$FH_FILE" 2>/dev/null) || return 1
   IFS='
 '
@@ -317,6 +354,10 @@ fh_state_load() {
       changed) S_changed=$_fh_v ;;
       nudged) S_nudged=$_fh_v ;;
       stop_asked) S_stop_asked=$_fh_v ;;
+      notes) S_notes=$_fh_v ;;
+      decided) S_decided=$_fh_v ;;
+      asked) S_asked=$_fh_v ;;
+      answered) S_answered=$_fh_v ;;
     esac
   done
   set +f
@@ -336,6 +377,69 @@ fh_state_add() {
   fi
   [ $# -gt 0 ] || return 0
   { printf '\n%s\n' "$@" >>"$FH_FILE"; } 2>/dev/null
+}
+
+# Claude Code's private notes of a project: the *.md files directly in two folders, counted once when they are one. memory/
+# beside the transcript (the session's working folder), and memory/ under the main checkout's name, which its worktrees and
+# subfolders share: <projects>/<root, with every other character than a letter or digit as a dash>, <projects> taken from the
+# transcript path alone. Not seen: a name over 200 characters (Claude Code cuts it and adds a hash), autoMemoryDirectory,
+# and CLAUDE_CODE_PROJECT_DIR_NAME.
+
+# fh_notes_repo_folder <projects>: the shared folder for the checkout in F_cwd. Prints nothing where there is none to name
+# (no checkout, a git directory not called .git); fails when it cannot be worked out.
+fh_notes_repo_folder() {
+  command -v git >/dev/null 2>&1 && [ -n "$F_cwd" ] || return 0
+  _fh_common=$(git -C "$F_cwd" rev-parse --git-common-dir 2>/dev/null) || return 0
+  case $_fh_common in .git | */.git) ;; *) return 0 ;; esac
+  _fh_root=$(cd "$F_cwd" 2>/dev/null && cd "$_fh_common/.." 2>/dev/null && pwd -P) || return 1
+  # A character of several bytes is one dash: its continuation bytes go first.
+  _fh_name=$(printf '%s' "$_fh_root" | tr -d '\200-\277' | tr -c 'A-Za-z0-9' '-')
+  [ ${#_fh_name} -le 200 ] || return 0
+  printf '%s/%s/memory' "$1" "$_fh_name"
+}
+
+# fh_notes_of <folder>: the checksums of its notes. No folder reads as an empty one, so a first note is a change. Fails for a
+# folder that is a link or cannot be read, a note that cannot be read, and more than 500 files or 16 MB (the hook has 5
+# seconds). The names are sorted by the glob (LC_ALL=C).
+fh_notes_of() (
+  [ ! -L "$1" ] || exit 1
+  [ -e "$1" ] || exit 0
+  [ -d "$1" ] && [ -r "$1" ] && cd "$1" 2>/dev/null || exit 1
+  # Counted before the loop: building a long list in sh costs more with every entry.
+  set -- ./*.md
+  [ $# -le 500 ] || exit 1
+  _fh_n=$#
+  for _fh_f in "$@"; do
+    [ -f "$_fh_f" ] && [ ! -L "$_fh_f" ] && set -- "$@" "$_fh_f"
+  done
+  shift "$_fh_n"
+  [ $# -gt 0 ] || exit 0
+  _fh_size=$(wc -c "$@" 2>/dev/null | tail -n 1 | awk '{ print $1 }')
+  [ "$_fh_size" -le 16777216 ] 2>/dev/null || exit 1
+  cksum "$@" 2>/dev/null
+)
+
+# fh_notes_sum: FH_NOTES, <which folders>-<what they hold>, two checksums: no name and no word. Two values are compared only
+# when they are of the same folders (a session that moved to another repository has others). Fails, so that nothing is asked,
+# on Codex, with no transcript path, and whenever a folder cannot be told or read.
+fh_notes_sum() {
+  FH_NOTES=''
+  fh_is_codex && return 1
+  case $F_transcript_path in /*/*/*) ;; *) return 1 ;; esac
+  _fh_project=${F_transcript_path%/*}
+  _fh_own=$_fh_project/memory
+  _fh_shared=$(fh_notes_repo_folder "${_fh_project%/*}") || return 1
+  [ "$_fh_shared" != "$_fh_own" ] || _fh_shared=
+  _fh_held=$(fh_notes_of "$_fh_own") || return 1
+  if [ -n "$_fh_shared" ]; then
+    _fh_more=$(fh_notes_of "$_fh_shared") || return 1
+    _fh_held="$_fh_held
+$_fh_more"
+  fi
+  _fh_which=$(printf '%s\n' "$_fh_own" ${_fh_shared:+"$_fh_shared"} | cksum)
+  # Empty lines left out: a missing folder and an empty one read the same.
+  _fh_what=$(printf '%s\n' "$_fh_held" | sed '/^$/d' | cksum)
+  FH_NOTES=${_fh_which%% *}-${_fh_what%% *}
 }
 
 # Whether the Unit recorded in this session was recorded for the checkout at hand (an unknown origin on either side counts as the same).
@@ -374,6 +478,10 @@ fh_say_context() {
   printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" "$(fh_json_text "$2")"
 }
 
+fh_say_person() {
+  printf '{"systemMessage":"%s"}\n' "$(fh_json_text "$1")"
+}
+
 fh_say_block() {
   printf '{"decision":"block","reason":"%s"}\n' "$(fh_json_text "$1")"
 }
@@ -394,5 +502,5 @@ fh_session_facts() {
     _fh_where="This folder is a git checkout."
   fi
 
-  printf '%s\n' "The person uses Flech as the source of truth for product work. $_fh_where The working-in-flech skill starts with work.here to verify identity, account and workspace. A supplied workspace needs validation. Without one, a unique matching checkout can identify it. Conflicts or uncertainty need the person's choice before work. Flech holds Intents, Units, discussions, designs, decisions, plans and results. The flech-domain-language skill explains confirmed terms in unit.work.context. Agents coordinate on the Unit board. The start skill shows current work."
+  printf '%s\n' "The person uses Flech as the source of truth for product work. $_fh_where The working-in-flech skill starts with work.here to verify identity, account and workspace. A supplied workspace needs validation. Without one, a unique matching checkout can identify it. Conflicts or uncertainty need the person's choice before work. Flech holds Intents, Units, discussions, designs, decisions, plans and results. The flech-domain-language skill explains confirmed terms in unit.work.context. Agents coordinate on the Unit board. The start skill shows current work. Decisions about the product are kept in Flech first, and private notes only point to them."
 }

@@ -3,6 +3,8 @@
 # Local only: no network, no sign-in. It looks at the working folder, and starts this session's state file in the plugin's
 # data folder (its first line, v=1; see flech-state.sh), which the other hooks read: the edit nudge comes only in a session
 # whose file was started. A session that is resumed keeps its file.
+# On Claude Code the file also gets one checksum of the private notes, once, which stop-report.sh compares with: a resumed
+# or summarised session keeps its first one, and a file from before this check gets one now.
 # It removes this plugin's own state files untouched for more than 30 days: only *.state files directly in the data folder's
 # sessions/ (no folder below it, no link, never this session's file, nothing when sessions/ is itself a link).
 # It never fails the session: any error prints nothing, and the exit status is always 0.
@@ -24,12 +26,14 @@ clean_old_states() {
 
 start_state() {
   fh_read_input
-  fh_fields "session_id"
+  fh_fields "session_id cwd transcript_path"
   fh_state_open || return 0
   clean_old_states
-  [ -f "$FH_FILE" ] && return 0
-  # shellcheck disable=SC2119 # with no lines, fh_state_add writes the first line (v=1) only
-  fh_state_add
+  if [ ! -f "$FH_FILE" ]; then
+    # shellcheck disable=SC2119 # with no lines, fh_state_add writes the first line (v=1) only
+    fh_state_add || return 0
+  fi
+  fh_state_load && [ -z "$S_notes" ] && fh_notes_sum && fh_state_add "notes=$FH_NOTES"
 }
 start_state >/dev/null 2>&1
 exit 0

@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.8.0
+
+- When your agent records decisions, questions or proposed answers in Flech, you now see how many at the end of its turn, and that they wait for you.
+- On Claude Code, if the agent changed its private notes and recorded none of those in Flech, the end of its turn is held once, so a product decision does not stay only in a note. The plugin keeps one checksum of the notes and none of their words.
+
 ## flech-beta 0.7.0
 
 - Claude Code and Codex can use `flech-domain-language` to resolve workspace terms by scope, check linked work and propose wording for human review.

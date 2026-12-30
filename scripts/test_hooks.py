@@ -51,7 +51,7 @@ SPOOF = (f'connected=no","keep":["connected=no","branch_unit_id={OTHER}"],"unitI
          f'"id":"{OTHER}","isError":true,"state":"Dropped" isError":true \\","unitId":"{OTHER}" connected=no')
 MARKER = "SPEC-WORDS-NEVER-KEPT"
 SECRET = "ghp_SECRETTOKEN123"
-SLOW = 1.0  # seconds; build.py holds session-start to the same
+SLOW = 1.0  # CPU seconds, so a busy machine does not fail it; build.py holds session-start to the same
 
 # What each client takes on stdout, per event (Claude Code: code.claude.com/docs/en/hooks, "JSON output" and each event's
 # decision control; Codex: the generated *.command.output.schema.json in openai/codex, additionalProperties false).
@@ -99,6 +99,12 @@ def check(condition: bool, what: str) -> None:
         raise Faults(what)
 
 
+def cpu_seconds() -> float:
+    """The CPU time (user and system) of every child waited for so far, their children with them."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
+
+
 def client_matches(client: str, matcher: str | None, tool: str) -> bool:
     """A matcher as each client reads it. Claude Code: only letters, digits, _, -, space, comma and | is a list of exact names,
     anything else an unanchored JavaScript regular expression. Codex (codex-rs/hooks/src/engine/matcher.rs): only ASCII letters,
@@ -141,6 +147,8 @@ class Session:
         subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin", remote], check=True, capture_output=True)
         (self.repo / "src/refunds.ts").write_text("export const limit = 3;\n", encoding="utf-8")
         self.session = f"{client}-{name}-0193c0de"
+        self.transcript = self.home / "transcript.jsonl"
+        self.memory = self.home / "memory"  # Claude Code's private notes: beside the transcript
         manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         mcp = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))
         self.plugin_name, self.server = manifest["name"], next(iter(mcp["mcpServers"]))
@@ -171,7 +179,7 @@ class Session:
     def event(self, fixture: str) -> tuple[str, dict]:
         text = (FIXTURES / self.client / f"{fixture}.json").read_text(encoding="utf-8")
         for key, value in {"@REPO@": self.repo, "@OUTSIDE@": self.outside, "@SESSION@": self.session,
-                           "@TRANSCRIPT@": self.home / "transcript.jsonl", "@PLUGIN@": self.plugin_name, "@SERVER@": self.server}.items():
+                           "@TRANSCRIPT@": self.transcript, "@PLUGIN@": self.plugin_name, "@SERVER@": self.server}.items():
             text = text.replace(key, json.dumps(str(value))[1:-1])
         return text, json.loads(text)
 
@@ -203,11 +211,11 @@ class Session:
             text = json.dumps(event)
         said = []
         for handler in self.handlers(event):
-            started = time.monotonic()
+            started = cpu_seconds()
             done = subprocess.run(["/bin/sh", "-c", handler["command"]], cwd=cwd or self.repo, env=self.env(),
                                   input=(text if stdin is None else stdin).encode(), capture_output=True, timeout=20,
                                   preexec_fn=None if limit is None else full_disk(limit))
-            seconds = time.monotonic() - started
+            seconds = cpu_seconds() - started
             out = done.stdout.decode("utf-8")
             where = f"{self.client} {self.name} {fixture} ({handler['command'].split('/')[-1].rstrip(chr(34))})"
             check(done.returncode == 0, f"{where}: exit {done.returncode}")
@@ -259,7 +267,7 @@ class Session:
             specific = answer["hookSpecificOutput"]
             check(specific.get("hookEventName") == event, f"{where}: hookEventName {specific.get('hookEventName')!r}")
             check(set(specific) <= SPECIFIC[event], f"{where}: hookSpecificOutput keys {sorted(specific)}")
-        if event == "Stop":
+        if event == "Stop" and set(answer) != {"systemMessage"}:
             check(answer.get("decision") == "block" and isinstance(answer.get("reason"), str), f"{where}: a Stop block needs a reason")
 
     @staticmethod
@@ -268,7 +276,8 @@ class Session:
             return out
         answer = json.loads(out)
         specific = answer.get("hookSpecificOutput", {})
-        return specific.get("permissionDecisionReason") or specific.get("additionalContext") or answer.get("reason") or ""
+        said = specific.get("permissionDecisionReason") or specific.get("additionalContext") or answer.get("reason")
+        return said or answer.get("systemMessage") or ""
 
     def state(self) -> dict[str, str]:
         files = list((self.data / "sessions").glob("*.state")) if (self.data / "sessions").exists() else []
@@ -278,7 +287,7 @@ class Session:
         lines = files[0].read_text(encoding="utf-8").splitlines()
         kept: dict[str, str] = {}
         allowed = {"v", "workspace", "connected", "connected_remote", "unit", "unit_remote", "attempt", "task", "task_state", "reported",
-                   "changed", "nudged", "stop_asked"}
+                   "changed", "nudged", "stop_asked", "notes", "decided", "asked", "answered", "shown"}
         check(lines[:1] == ["v=1"], f"{self.client} {self.name}: the first line is {lines[:1]}")
         for line in lines:
             if line == "":
@@ -291,6 +300,11 @@ class Session:
             kept[key] = value
         return kept
 
+    def note(self, name: str, text: str) -> None:
+        """A private note, written by a plain shell redirect: no edit tool and no edit hook."""
+        self.memory.mkdir(exist_ok=True)
+        subprocess.run(["/bin/sh", "-c", 'printf %s "$1" >"$2"', "sh", text, str(self.memory / name)], check=True, capture_output=True)
+
     def state_file(self) -> Path:
         return self.data / "sessions" / f"{self.session}.state"
 
@@ -299,6 +313,8 @@ def decision(out: str) -> str:
     if not out:
         return "nothing"
     answer = json.loads(out)
+    if set(answer) == {"systemMessage"}:
+        return "shown"
     return answer.get("hookSpecificOutput", {}).get("permissionDecision") or answer.get("decision") or "context"
 
 
@@ -389,7 +405,10 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
         "post-work-report": ["record-flech-answers.sh"], "post-task-update": ["record-flech-answers.sh"],
         "post-bash-commit": ["commit-reminder.sh"], "stop": ["stop-report.sh"], "subagent-start": ["subagent-start.sh"],
         "post-bash-status": ["commit-reminder.sh"],  # git, so Claude Code's `if` lets it run; the script then stays quiet
+        "session-start-compact": ["session-start.sh"], "session-start-resume": ["session-start.sh"],
     }
+    for fixture in ("post-engineering-apply", "post-product-apply", "post-question-ask", "post-question-answer", "post-reversal-propose"):
+        expected[fixture] = ["record-flech-answers.sh"]
     for fixture, scripts in expected.items():
         check(s.scripts(fixture) == scripts, f"{client}: {fixture} runs {s.scripts(fixture)}, wanted {scripts}")
     for tool, wanted in (("Read", []), ("Grep", []), ("mcp__other__unit_read", []), ("mcp__flech_beta__work_here", ["record-flech-answers.sh"]),
@@ -402,7 +421,10 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     s = session("nudge-and-stop")
     facts = s.say("session-start")
     check("work.here" in facts and "github.com/acme/shop.git" in facts, f"{client}: session-start facts: {facts!r}")
-    check(s.state() == {"v": "1"}, f"{client}: state at start {s.state()}")
+    st = s.state()
+    kept = st.pop("notes", None)
+    check((kept is None if client == "codex" else re.fullmatch(r"[0-9]+-[0-9]+", kept or "") is not None) and st == {"v": "1"},
+          f"{client}: state at start {s.state()}")
     first = s.say("pre-edit")
     check(decision(first) == "deny", f"{client}: first edit not held: {first!r}")
     reason = json.loads(first)["hookSpecificOutput"]["permissionDecisionReason"]
@@ -614,10 +636,10 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     s.say("session-start")
     text, event = s.event("pre-edit")
     event["tool_input"]["content"] = ('const say = "a \\"quoted\\" word";\n' * 60000)
-    started = time.monotonic()
+    started = cpu_seconds()
     out = s.say("pre-edit", stdin=json.dumps(event))
     check(decision(out) == "deny", f"{client}: a large edit was not read: {out!r}")
-    print(f"ok: {client}: a 2 MB edit is read in {time.monotonic() - started:.2f} s")
+    print(f"ok: {client}: a 2 MB edit is read in {cpu_seconds() - started:.2f} CPU s")
 
     # 11. Session start removes this plugin's own state files over 30 days old, and nothing else.
     s = session("cleanup")
@@ -832,10 +854,372 @@ def run_client(plugin: Path, client: str, top: Path) -> list[tuple[str, str]]:
     check((file_mode, folder_mode) == (0o600, 0o700), f"{client}: state file {file_mode:o}, its folder {folder_mode:o}")
     print(f"ok: {client}: the state file is 600 and its folder 700")
 
+    run_decisions(client, top, session)
+
     for made in sessions:
         made.state()  # every state file holds ids and flags only
         said.extend(made.outputs)
     return said
+
+
+RULE = "Decisions about the product are kept in Flech first, and private notes only point to them."
+ASK = "private notes changed in this session and no decision, question or answer went to Flech"
+
+
+def reason_of(out: str) -> str:
+    return json.loads(out).get("reason", "") if out else ""
+
+
+def line_of(out: str) -> str:
+    return json.loads(out).get("systemMessage", "") if out else ""
+
+
+def batch(changes: list[dict]) -> dict:
+    return {"unitId": UNIT, "request": {"operationId": "0193c0de-0000-7000-8000-00000000f010", "changes": changes}}
+
+
+def receipt(**more: object) -> dict:
+    return {"operationId": "0193c0de-0000-7000-8000-00000000f010", "changedIds": [TASK], "tokens": [], "structureToken": "s1",
+            "replayed": False, **more}
+
+
+def apply(s: Session, changes: list[dict], answer: object = None, shape: str = "result", lens: str = "engineering") -> None:
+    s.record(f"post-{lens}-apply", receipt() if answer is None else answer, shape, request=batch(changes)["request"])
+
+
+def block(kind: str, text: str = "words") -> dict:
+    return {"id": TASK, "kind": kind, "text": text, "decision": {"rationale": "why"}}
+
+
+def run_decisions(client: str, top: Path, session) -> None:
+    claude = client == "claude-code"
+
+    def started(name: str) -> Session:
+        s = session(name)
+        s.say("session-start")
+        return s
+
+    # 18. The rule is said at the start of a session, after compaction, on resume, and to a helper.
+    s = session("rule")
+    for fixture in ("session-start", "session-start-compact", "session-start-resume", "subagent-start"):
+        check(RULE in s.say(fixture), f"{client}: {fixture} does not say where decisions are kept")
+    print(f"ok: {client}: the rule is said at start, after compaction, on resume and to a helper")
+
+    # 19. What is recorded is shown once, with the right numbers.
+    s = started("shown")
+    s.say("post-engineering-apply")
+    out = s.say("stop")
+    check(line_of(out) == "Recorded in Flech: 1 decision, waiting for you to confirm.", f"{client}: one decision shown as {out!r}")
+    check(s.say("stop") == "" and s.say("stop-active") == "", f"{client}: the line came twice")
+    s.say("post-product-apply")
+    s.say("post-reversal-propose")
+    check(line_of(s.say("stop")) == "Recorded in Flech: 2 decisions, waiting for you to confirm.", f"{client}: two decisions")
+    s.say("post-question-ask")
+    check(line_of(s.say("stop")) == "Recorded in Flech: 1 question, waiting for your answer.", f"{client}: one question")
+    s.say("post-question-answer")
+    check(line_of(s.say("stop")) == "Recorded in Flech: 1 answer, waiting for you to take it.", f"{client}: one answer")
+    for fixture in ("post-engineering-apply", "post-question-ask", "post-question-ask", "post-question-answer"):
+        s.say(fixture)
+    check(line_of(s.say("stop")) == "Recorded in Flech: 1 decision, waiting for you to confirm, 2 questions, waiting for your answer, "
+          "and 1 answer, waiting for you to take it.", f"{client}: three kinds")
+    s.say("post-question-ask")
+    s.say("post-question-answer")
+    check(line_of(s.say("stop")) == "Recorded in Flech: 1 question, waiting for your answer, and 1 answer, waiting for you to take it.",
+          f"{client}: two kinds")
+    print(f"ok: {client}: what was recorded is shown once, with its numbers")
+
+    # 20. Which edits of a specification hold a Decision, at their exact paths, in every client shape.
+    s = started("batches-of-decisions")
+    apply(s, [{"op": "insertBlock", "block": block("Decision")}, {"op": "insertBlock", "block": block("Decision")},
+              {"op": "insertBlock", "block": block("Text")}])
+    check(line_of(s.say("stop")).startswith("Recorded in Flech: 2 decisions"), f"{client}: two decisions in one batch")
+    many = [block("Text")] * 30 + [block("Decision")]
+    for shape in SHAPES:
+        apply(s, [{"op": "insertSection", "section": {"id": TASK, "title": "t", "blocks": many}},
+                  {"op": "updateBlock", "id": TASK, "fields": {"decision": {"rationale": "why"}}}], shape=shape)
+        out = s.say("stop")
+        check(line_of(out).startswith("Recorded in Flech: 2 decisions"), f"{client} {shape}: a section and an update: {out!r}")
+    apply(s, [{"op": "updateBlock", "id": TASK, "fields": {"decisionType": "TradeOff", "rationale": "why"}}], lens="product")
+    check(line_of(s.say("stop")).startswith("Recorded in Flech: 1 decision,"), f"{client}: a product decision update")
+    apply(s, [{"op": "insertBlock", "block": block("Decision")}] * 40)
+    check(line_of(s.say("stop")).startswith("Recorded in Flech: 40 decisions"), f"{client}: forty changes")
+    for field in ("options", "consequences", "decisionType"):
+        apply(s, [{"op": "updateBlock", "id": TASK, "fields": {field: "words"}}], lens="product")
+        check(line_of(s.say("stop")).startswith("Recorded in Flech: 1 decision,"), f"{client}: a product update of {field}")
+    apply(s, [{"op": "updateBlock", "id": TASK, "fields": {"rationale": "a Question has one too"}}], lens="product")
+    check(s.say("stop") == "", f"{client}: a product update with only a rationale counted")
+    look_alike = '"kind":"Decision","decision":{"rationale":"x"}'
+    for changes in (
+        [{"op": "insertBlock", "block": {"id": TASK, "kind": "Text", "text": look_alike}}],
+        [{"op": "updateBlock", "id": TASK, "fields": {"text": look_alike, "decision": None}}],
+        [{"op": "updateBlock", "id": TASK, "fields": {"rationale": "an Engineering patch has no such field"}}],
+        [{"op": "insertSection", "section": {"id": TASK, "title": "Decision", "purpose": look_alike, "blocks": [block("Question")]}}],
+        [{"op": "removeBlock", "id": TASK}],
+    ):
+        apply(s, changes)
+        check(s.say("stop") == "", f"{client}: counted without a Decision: {changes}")
+    one = [{"op": "insertBlock", "block": block("Decision")}]
+    for answer in (receipt(replayed=True), refusal(json.dumps(receipt())), "Refused. " + json.dumps(receipt()),
+                   {"operationId": "0193c0de-0000-7000-8000-00000000f010"}, receipt(operationId=OTHER), receipt(changedIds="none")):
+        apply(s, one, answer, "raw")
+        check(s.say("stop") == "", f"{client}: a replayed or refused edit counted: {answer!r}")
+    ask = {"tool": "intent.question.ask", "operationId": "0193c0de-0000-7000-8000-00000000f010", "targetKind": "Intent", "targetId": TASK,
+           "what": "Asked", "state": "Done", "changed": True, "resultId": TASK, "repeated": False}
+    for answer in ({**ask, "repeated": True}, {**ask, "changed": False}, refusal(json.dumps(ask)), {"tool": "intent.question.ask"}):
+        for fixture in ("post-question-ask", "post-question-answer"):
+            s.record(fixture, answer, "raw")
+            check(s.say("stop") == "", f"{client}: {fixture} counted {answer!r}")
+    for answer in (refusal("This decision is reversed already."), {"blockId": TASK, "proposedReversal": None}):
+        s.record("post-reversal-propose", answer, "raw")
+        check(s.say("stop") == "", f"{client}: a refused reversal counted: {answer!r}")
+    print(f"ok: {client}: Decisions counted at their paths only; replayed, repeated, refused and look-alike calls count nothing")
+
+    # 21. A large answer and a large edit are read in time.
+    s = started("large-answer")
+    started_at = cpu_seconds()
+    s.record("post-engineering-apply", receipt(changedIds=["0193c0de-0000-7000-8000-00000000f012"] * 5200), "result-text",
+             request=batch([{"op": "insertBlock", "block": block("Decision", 'a "quoted" line\n' * 6000)}])["request"])
+    took = cpu_seconds() - started_at
+    check(took < SLOW, f"{client}: a 200 KB answer took {took:.2f} CPU s")
+    check(line_of(s.say("stop")).startswith("Recorded in Flech: 1 decision,"), f"{client}: a large answer not counted")
+    print(f"ok: {client}: a 200 KB answer is read in {took:.2f} CPU s")
+
+    # 22. Private notes.
+    if not claude:
+        s = started("codex-no-notes")
+        s.note("limit.md", "Refunds stop at five.")
+        _, event = s.event("stop")
+        event["transcript_path"] = str(s.home / "transcript.jsonl")  # a path to look beside: still not read
+        check(s.say("stop", stdin=json.dumps(event)) == "" and "notes" not in s.state(), f"{client}: Codex looked at notes")
+        print(f"ok: {client}: no check of private notes; the line and the rule only")
+        return
+
+    s = started("notes")
+    check(s.say("stop") == "", f"{client}: held with no note written")
+    s.note("limit.md", "Refunds stop at five.")
+    held = s.say("stop")
+    check(decision(held) == "block" and ASK in reason_of(held) and "a Decision in the Unit" in reason_of(held), f"{client}: a note: {held!r}")
+    check(s.say("stop-active") == "" and s.say("stop") == "" and s.say("stop") == "", f"{client}: the same change asked twice")
+    s.note("limit.md", "Refunds stop at ten.")
+    check(ASK in reason_of(s.say("stop")), f"{client}: a second change not asked about")
+    s.note("limit.md", "Written in the continued turn.")
+    check(s.say("stop-active") == "" and s.say("stop") == "", f"{client}: a note of the continued turn asked about again")
+    (s.memory / "limit.md").rename(s.memory / "limit.old")
+    check(ASK in reason_of(s.say("stop")), f"{client}: a note taken away is a change")
+    (s.memory / "other.txt").write_text("not a note", encoding="utf-8")
+    (s.memory / "below").mkdir()
+    (s.memory / "below" / "deep.md").write_text("not directly in the folder", encoding="utf-8")
+    (s.memory / "link.md").symlink_to(s.memory / "limit.old")
+    check(s.say("stop") == "", f"{client}: files that are not notes asked about")
+    print(f"ok: {client}: a note written by the shell is noticed, asked about once, and again only after a later change")
+
+    s = started("notes-recorded")
+    s.note("limit.md", "see the Unit")
+    s.say("post-engineering-apply")
+    out = s.say("stop")
+    check(line_of(out) == "Recorded in Flech: 1 decision, waiting for you to confirm.", f"{client}: recorded, yet {out!r}")
+    check(s.say("stop") == "", f"{client}: asked after all about a recorded change")
+    s.note("limit.md", "another")
+    check(ASK in reason_of(s.say("stop")), f"{client}: what was shown still counts as recorded")
+    s.note("limit.md", "asked in this session")
+    s.say("post-question-ask")
+    check(decision(s.say("stop")) == "shown", f"{client}: a question does not stop the note")
+    print(f"ok: {client}: with something recorded in Flech the turn ends and the line is shown")
+
+    s = started("notes-and-report")
+    s.say("post-work-begin")
+    s.say("post-edit")
+    s.note("limit.md", "five")
+    held = s.say("stop")
+    text = reason_of(held)
+    check(decision(held) == "block" and ASK in text and "unit.work.report" in text and text.count("Flech: ") == 1, f"{client}: both: {held!r}")
+    check(s.say("stop-active") == "" and s.say("stop") == "", f"{client}: both asked twice")
+    print(f"ok: {client}: a report note and a notes note come in one block")
+
+    s = started("notes-active")
+    s.note("limit.md", "five")
+    s.say("post-question-ask")
+    check(line_of(s.say("stop-active")).startswith("Recorded in Flech: 1 question"), f"{client}: no line when the held turn ends")
+    check(s.say("stop") == "", f"{client}: a note of the continued turn asked about")
+    print(f"ok: {client}: a turn going on because of a hook stores the change and shows the line")
+
+    s = session("notes-baseline")
+    s.note("old.md", "there before the session")
+    s.say("session-start")
+    check(s.say("stop") == "", f"{client}: notes from before the session asked about")
+    s.note("new.md", "n")
+    s.say("session-start-resume")
+    s.say("session-start-compact")
+    check(ASK in reason_of(s.say("stop")), f"{client}: a resumed session lost its first checksum")
+    s = session("notes-older-file")
+    s.state_file().parent.mkdir(parents=True)
+    s.state_file().write_text("v=1\n", encoding="utf-8")
+    s.note("old.md", "there")
+    check(s.say("stop") == "", f"{client}: asked with no checksum from the start")
+    s.say("session-start-resume")
+    check("notes" in s.state(), f"{client}: an older session's file got no checksum")
+    check(s.say("stop") == "", f"{client}: asked about what was there")
+    print(f"ok: {client}: the first checksum stands; an older session's file gets one")
+
+    s = started("notes-odd-names")
+    for name in ("two words.md", "-n.md", "a;b$(x).md", "ünïcode.md", "line\nbreak.md"):
+        s.note(name, "x")
+        check(ASK in reason_of(s.say("stop")), f"{client}: a note named {name!r} not noticed")
+    s = started("notes-linked-folder")
+    elsewhere = s.outside / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.md").write_text("x", encoding="utf-8")
+    s.memory.symlink_to(elsewhere)
+    check(s.say("stop") == "", f"{client}: notes read through a linked folder")
+    s = started("notes-folder-is-a-file")
+    s.memory.write_text("x", encoding="utf-8")
+    check(s.say("stop") == "", f"{client}: a file named memory asked about")
+    s = started("notes-too-large")
+    s.note("big.md", "x" * 10)
+    os.truncate(s.memory / "big.md", 40 * 1024 * 1024)
+    check(s.say("stop") == "", f"{client}: more notes than are read asked about")
+    s = started("notes-too-many")
+    s.memory.mkdir()
+    for number in range(501):
+        (s.memory / f"{number}.md").write_text("x", encoding="utf-8")
+    check(s.say("stop") == "", f"{client}: more files than are read asked about")
+    s = started("notes-no-transcript")
+    s.note("a.md", "x")
+    _, event = s.event("stop")
+    del event["transcript_path"]
+    check(s.say("stop", stdin=json.dumps(event)) == "", f"{client}: asked with no transcript path")
+    s = session("notes-not-in-flech")
+    s.say("session-start")
+    s.say("post-work-here-not-in-flech")
+    s.note("a.md", "x")
+    check(s.say("stop") == "", f"{client}: asked in a repository not in Flech")
+    s = started("notes-outside")
+    s.note("a.md", "x")
+    check(s.say("stop", cwd=s.outside) == "", f"{client}: asked outside a checkout")
+    if os.geteuid() != 0:
+        s = started("notes-unreadable")
+        s.note("a.md", "x")
+        for path in (s.memory / "a.md", s.memory):
+            path.chmod(0)
+            try:
+                check(s.say("stop") == "", f"{client}: asked about notes it cannot read ({path.name})")
+            finally:
+                path.chmod(0o700)
+        s = started("notes-read-only")
+        s.note("a.md", "x")
+        s.say("post-question-ask")
+        for path, mode in ((s.state_file(), 0o444), (s.data / "sessions", 0o555)):
+            path.chmod(mode)
+        try:
+            for _ in range(3):
+                check(s.say("stop") == "", f"{client}: a line it could not record as shown was given")
+        finally:
+            s.data.joinpath("sessions").chmod(0o700)
+            s.state_file().chmod(0o600)
+        check(line_of(s.say("stop")) != "", f"{client}: the line is lost once the folder is writable")
+        s = started("notes-held-read-only")
+        s.note("a.md", "x")
+        s.state_file().chmod(0o444)
+        try:
+            for _ in range(3):
+                check(s.say("stop") == "", f"{client}: held when the checksum could not be recorded")
+        finally:
+            s.state_file().chmod(0o600)
+    s = started("notes-dropped")
+    s.note("a.md", "x")
+    for _ in range(3):
+        check(s.dropping("stop-report.sh", "stop", "notes=") == "", f"{client}: held when the checksum was dropped without an error")
+    s.say("post-question-ask")
+    for _ in range(2):
+        check(s.dropping("stop-report.sh", "stop", "shown=1") == "", f"{client}: the line given when its reset was dropped")
+    print(f"ok: {client}: odd names noticed; links, unreadable, oversized, dropped writes and places not in Flech ask nothing")
+
+    run_note_folders(client, top, session)
+
+    s = session("notes-many")
+    s.memory.mkdir()
+    for number in range(200):
+        (s.memory / f"note {number}.md").write_text("x" * 20000, encoding="utf-8")
+    started_at = cpu_seconds()
+    s.say("session-start")
+    s.note("note 7.md", "y")
+    held = s.say("stop")
+    took = cpu_seconds() - started_at
+    check(ASK in reason_of(held), f"{client}: a change among 200 notes: {held!r}")
+    print(f"ok: {client}: 200 notes of 20 KB checked at start and at Stop in {took:.2f} CPU s")
+
+
+def project_name(path: Path) -> str:
+    """The folder Claude Code gives a directory under projects/: every other character than a letter or digit is a dash."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
+
+def git(folder: Path, *arguments: str) -> None:
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments],
+                   check=True, capture_output=True, env=env)
+
+
+def run_note_folders(client: str, top: Path, session) -> None:
+    """Claude Code keeps a repository's notes in one folder, named for its main checkout, while the transcript is in the folder
+    of the directory the session works in."""
+
+    def placed(name: str, where: str) -> tuple[Session, Path, Path]:
+        s = session(name)
+        projects = s.home / "projects"
+        if where == "dots and spaces":
+            s.repo.rename(s.home / "my.code and notes")
+            s.repo = s.home / "my.code and notes"
+        git(s.repo, "commit", "--allow-empty", "-q", "-m", "first")
+        cwd = s.repo
+        if where in ("worktree", "dots and spaces"):
+            cwd = s.home / "side.tree of shop"
+            git(s.repo, "worktree", "add", "-q", "--detach", str(cwd))
+        elif where == "subfolder":
+            cwd = s.repo / "src"
+        s.transcript = projects / project_name(cwd) / "t.jsonl"
+        s.memory = s.transcript.parent / "memory"
+        shared = projects / project_name(s.repo) / "memory"
+        s.transcript.parent.mkdir(parents=True)
+        shared.parent.mkdir(exist_ok=True)
+        s.say("session-start", cwd=cwd)
+        return s, cwd, shared
+
+    for where in ("worktree", "subfolder", "dots and spaces"):
+        s, cwd, shared = placed("folders-" + where.replace(" ", "-"), where)
+        check(s.say("stop", cwd=cwd) == "", f"{client} {where}: held with no note")
+        shared.mkdir()
+        (shared / "a.md").write_text("five", encoding="utf-8")
+        check(ASK in reason_of(s.say("stop", cwd=cwd)), f"{client} {where}: a note of the repository's folder not noticed")
+        check(s.say("stop", cwd=cwd) == "", f"{client} {where}: asked twice")
+        s.note("b.md", "beside the transcript")
+        check(ASK in reason_of(s.say("stop", cwd=cwd)), f"{client} {where}: a note beside the transcript not noticed")
+        shared.rename(shared.parent / "memory.old")
+        shared.symlink_to(shared.parent / "memory.old")
+        s.note("b.md", "changed")
+        check(s.say("stop", cwd=cwd) == "", f"{client} {where}: asked with a linked folder for the repository")
+
+    s, cwd, shared = placed("folders-main-root", "main root")
+    check(shared == s.memory, f"{client}: the two folders differ at the main root")
+    once = subprocess.run(["cksum"], input=f"{shared}\n".encode(), capture_output=True, check=True).stdout.split()[0].decode()
+    check(s.state()["notes"].split("-")[0] == once, f"{client}: the one folder at the main root counted twice")
+    s.note("a.md", "five")
+    check(ASK in reason_of(s.say("stop", cwd=cwd)) and s.say("stop", cwd=cwd) == "", f"{client}: main root")
+
+    # Another repository's folder is another set of notes: nothing is compared, and the first checksum stays.
+    s, cwd, shared = placed("folders-moved", "subfolder")
+    other = s.home / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    before = s.state()["notes"]
+    (s.transcript.parent.parent / project_name(other) / "memory").mkdir(parents=True)
+    (s.transcript.parent.parent / project_name(other) / "memory" / "o.md").write_text("theirs", encoding="utf-8")
+    check(s.say("stop", cwd=other) == "" and s.say("stop-active", cwd=other) == "", f"{client}: asked about another repository's notes")
+    check(s.state()["notes"] == before, f"{client}: another repository replaced the first checksum")
+    shared.mkdir()
+    (shared / "a.md").write_text("five", encoding="utf-8")
+    check(ASK in reason_of(s.say("stop", cwd=cwd)), f"{client}: back in the session's repository, the change is not noticed")
+    print(f"ok: {client}: notes seen from a worktree, a subfolder and a path with dots and spaces; one folder counted once")
 
 
 MOD_TEST = ROOT / "tests" / "mod" / "start-mod.test.mjs"
