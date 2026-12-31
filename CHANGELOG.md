@@ -2,6 +2,11 @@
 
 One heading per release, `## <plugin> <version>`, newest first. A release is tagged `<plugin>--v<version>`.
 
+## flech-beta 0.9.0
+
+- `flech-break-down` splits a Unit into draft plans that can each go Live on their own, with their order, reasons and tasks. You review and approve them in Flech.
+- `flech-plan` now adds tasks to one named plan, and a build works on one approved plan at a time.
+
 ## flech-beta 0.8.0
 
 - When your agent records decisions, questions or proposed answers in Flech, you now see how many at the end of its turn, and that they wait for you.
