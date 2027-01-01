@@ -62,7 +62,8 @@ Ask in ordinary language or select a skill. For example, use `/flech-beta:flech-
 | `flech-shape` | Shape agreed promises into Units |
 | `flech-design` | Design an identified Unit |
 | `flech-impact-analysis` | Trace effects of a proposed change |
-| `flech-plan` | Plan work for a designed Unit |
+| `flech-break-down` | Break a Unit down into plans that can go Live on their own |
+| `flech-plan` | Plan the tasks of one Engineering plan |
 | `flech-build-unit` | Coordinate authorised Unit work |
 | `flech-review-unit` | Review evidence against a Unit |
 | `flech-resume` | Resume a specific attempt safely |

@@ -28,7 +28,7 @@ Select the skill for the current outcome. Read its instructions and move to anot
 - Workspace terminology, ambiguous wording or a local CONTEXT.md review → `flech-domain-language`. Use the confirmed terms linked to the current Unit in `unit.work.context`. Resolve missing definitions with `terms.read` and check scope before adopting an alias. Surface any conflict with the agreed Git glossary.
 - Status or return to an interrupted attempt → `start` or `flech-resume`.
 - New idea or scope → `flech-discover`, then `flech-shape` when the promise is agreed.
-- Assess a change → `flech-impact-analysis`. For a design or task breakdown use `flech-design` or `flech-plan`.
+- Assess a change → `flech-impact-analysis`. For a design use `flech-design`. To split a Unit into plans use `flech-break-down`, then `flech-plan` for the tasks of one plan.
 - Authorised implementation → `flech-build-unit`. Use `flech-review-unit` for review and `flech-verify-delivery` for release evidence.
 - Read-only inventory → `flech-audit-workspace`. Compare with code using `flech-reconcile`, then independently recheck the scope.
 - Specific discrepancy or choice → `flech-resolve-drift`, `flech-review-decisions` or `flech-resolve-questions`.

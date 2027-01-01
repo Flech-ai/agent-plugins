@@ -7,10 +7,10 @@
         "clientId": "403743761089220115"
       },
       "headers": {
-        "X-Flech-Plugin": "flech-beta/0.8.0"
+        "X-Flech-Plugin": "flech-beta/0.9.0"
       },
       "http_headers": {
-        "X-Flech-Plugin": "flech-beta/0.8.0"
+        "X-Flech-Plugin": "flech-beta/0.9.0"
       },
       "timeout": 600000
     }
